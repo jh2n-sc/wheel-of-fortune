@@ -1,4 +1,4 @@
-class StudioSoundEngine {
+class KidsShowSoundEngine {
   private ctx: AudioContext | null = null;
   private enabled = true;
 
@@ -13,7 +13,9 @@ class StudioSoundEngine {
   private getContext(): AudioContext | null {
     if (!this.enabled || typeof window === 'undefined') return null;
     if (!this.ctx) {
-      const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+      const AudioCtx =
+        window.AudioContext ||
+        (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
       if (AudioCtx) {
         this.ctx = new AudioCtx();
       }
@@ -33,12 +35,12 @@ class StudioSoundEngine {
     const gain = ctx.createGain();
 
     osc.type = 'triangle';
-    const baseFreq = 520 + Math.min(1, Math.max(0, speedRatio)) * 260;
+    const baseFreq = 580 + Math.min(1, Math.max(0, speedRatio)) * 320;
     osc.frequency.setValueAtTime(baseFreq, now);
-    osc.frequency.exponentialRampToValueAtTime(140, now + 0.032);
+    osc.frequency.exponentialRampToValueAtTime(190, now + 0.03);
 
-    gain.gain.setValueAtTime(0.08, now);
-    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.035);
+    gain.gain.setValueAtTime(0.085, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.034);
 
     osc.connect(gain);
     gain.connect(ctx.destination);
@@ -51,85 +53,86 @@ class StudioSoundEngine {
     if (!ctx) return;
 
     const now = ctx.currentTime;
-    const count = Math.min(occurrences, 5);
+    const scale = [523.25, 587.33, 659.25, 783.99, 1046.5];
+    const count = Math.min(Math.max(1, occurrences), 5);
     for (let i = 0; i < count; i++) {
-      const start = now + i * 0.11;
+      const start = now + i * 0.1;
       const osc = ctx.createOscillator();
       const gain = ctx.createGain();
       osc.type = 'sine';
-      osc.frequency.setValueAtTime(660 + i * 75, start);
+      osc.frequency.setValueAtTime(scale[i % scale.length], start);
 
       gain.gain.setValueAtTime(0.001, start);
-      gain.gain.linearRampToValueAtTime(0.14, start + 0.015);
-      gain.gain.exponentialRampToValueAtTime(0.001, start + 0.24);
+      gain.gain.linearRampToValueAtTime(0.16, start + 0.015);
+      gain.gain.exponentialRampToValueAtTime(0.001, start + 0.28);
 
       osc.connect(gain);
       gain.connect(ctx.destination);
       osc.start(start);
-      osc.stop(start + 0.26);
+      osc.stop(start + 0.3);
     }
+  }
+
+  public playBonusSparkle() {
+    const ctx = this.getContext();
+    if (!ctx) return;
+
+    const now = ctx.currentTime;
+    [783.99, 987.77, 1174.66, 1567.98].forEach((freq, i) => {
+      const start = now + i * 0.065;
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(freq, start);
+      gain.gain.setValueAtTime(0.001, start);
+      gain.gain.linearRampToValueAtTime(0.13, start + 0.01);
+      gain.gain.exponentialRampToValueAtTime(0.001, start + 0.25);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(start);
+      osc.stop(start + 0.27);
+    });
   }
 
   public playWrongGuess() {
     const ctx = this.getContext();
     if (!ctx) return;
 
+    // Friendly cartoon boop-boop (gentle for young kids)
     const now = ctx.currentTime;
-    const osc = ctx.createOscillator();
-    const gain = ctx.createGain();
-
-    osc.type = 'sawtooth';
-    osc.frequency.setValueAtTime(165, now);
-    osc.frequency.linearRampToValueAtTime(130, now + 0.28);
-
-    gain.gain.setValueAtTime(0.09, now);
-    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.3);
-
-    osc.connect(gain);
-    gain.connect(ctx.destination);
-    osc.start(now);
-    osc.stop(now + 0.32);
-  }
-
-  public playBankrupt() {
-    const ctx = this.getContext();
-    if (!ctx) return;
-
-    const now = ctx.currentTime;
-    const osc = ctx.createOscillator();
-    const gain = ctx.createGain();
-
-    osc.type = 'triangle';
-    osc.frequency.setValueAtTime(420, now);
-    osc.frequency.exponentialRampToValueAtTime(92, now + 0.65);
-
-    gain.gain.setValueAtTime(0.14, now);
-    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.68);
-
-    osc.connect(gain);
-    gain.connect(ctx.destination);
-    osc.start(now);
-    osc.stop(now + 0.7);
-  }
-
-  public playLoseTurn() {
-    const ctx = this.getContext();
-    if (!ctx) return;
-
-    const now = ctx.currentTime;
-    [330, 247].forEach((freq, idx) => {
-      const start = now + idx * 0.16;
+    [293.66, 220].forEach((freq, i) => {
+      const start = now + i * 0.12;
       const osc = ctx.createOscillator();
       const gain = ctx.createGain();
       osc.type = 'triangle';
       osc.frequency.setValueAtTime(freq, start);
       gain.gain.setValueAtTime(0.11, start);
-      gain.gain.exponentialRampToValueAtTime(0.001, start + 0.18);
+      gain.gain.exponentialRampToValueAtTime(0.001, start + 0.16);
       osc.connect(gain);
       gain.connect(ctx.destination);
       osc.start(start);
-      osc.stop(start + 0.2);
+      osc.stop(start + 0.18);
     });
+  }
+
+  public playOopsOrBankrupt() {
+    const ctx = this.getContext();
+    if (!ctx) return;
+
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(480, now);
+    osc.frequency.exponentialRampToValueAtTime(140, now + 0.55);
+
+    gain.gain.setValueAtTime(0.14, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.58);
+
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.6);
   }
 
   public playRoundSolved() {
@@ -137,16 +140,16 @@ class StudioSoundEngine {
     if (!ctx) return;
 
     const now = ctx.currentTime;
-    const notes = [523.25, 659.25, 783.99, 1046.5];
-    notes.forEach((freq, idx) => {
-      const start = now + idx * 0.1;
+    const fanfare = [523.25, 659.25, 783.99, 1046.5, 1318.51];
+    fanfare.forEach((freq, idx) => {
+      const start = now + idx * 0.09;
       const osc = ctx.createOscillator();
       const gain = ctx.createGain();
       osc.type = 'triangle';
       osc.frequency.setValueAtTime(freq, start);
 
       gain.gain.setValueAtTime(0.001, start);
-      gain.gain.linearRampToValueAtTime(0.14, start + 0.02);
+      gain.gain.linearRampToValueAtTime(0.15, start + 0.015);
       gain.gain.exponentialRampToValueAtTime(0.001, start + 0.45);
 
       osc.connect(gain);
@@ -157,4 +160,4 @@ class StudioSoundEngine {
   }
 }
 
-export const soundEngine = new StudioSoundEngine();
+export const soundEngine = new KidsShowSoundEngine();
