@@ -158,6 +158,63 @@ class KidsShowSoundEngine {
       osc.stop(start + 0.48);
     });
   }
+
+  public playSwingWhoosh(direction: 'to-letters' | 'to-wheel' = 'to-letters') {
+    const ctx = this.getContext();
+    if (!ctx) return;
+
+    const now = ctx.currentTime;
+    const duration = 0.24;
+    const fromFreq = direction === 'to-letters' ? 240 : 500;
+    const toFreq = direction === 'to-letters' ? 540 : 230;
+
+    // Soft pitch-swept triangle oscillator (gentle cartoon swing)
+    const osc = ctx.createOscillator();
+    const oscGain = ctx.createGain();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(fromFreq, now);
+    osc.frequency.exponentialRampToValueAtTime(toFreq, now + duration);
+
+    oscGain.gain.setValueAtTime(0.001, now);
+    oscGain.gain.linearRampToValueAtTime(0.09, now + 0.06);
+    oscGain.gain.exponentialRampToValueAtTime(0.001, now + duration);
+
+    osc.connect(oscGain);
+    oscGain.connect(ctx.destination);
+    osc.start(now);
+    osc.stop(now + duration + 0.02);
+
+    // Brief bandpass-filtered noise puff layered underneath
+    const noiseDuration = 0.18;
+    const bufferSize = Math.max(1, Math.floor(ctx.sampleRate * noiseDuration));
+    const buffer = ctx.createBuffer(1, bufferSize, ctx.sampleRate);
+    const data = buffer.getChannelData(0);
+    for (let i = 0; i < bufferSize; i++) {
+      data[i] = (Math.random() * 2 - 1) * (1 - i / bufferSize);
+    }
+
+    const noise = ctx.createBufferSource();
+    noise.buffer = buffer;
+
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'bandpass';
+    filter.frequency.setValueAtTime(direction === 'to-letters' ? 900 : 1400, now);
+    filter.frequency.exponentialRampToValueAtTime(
+      direction === 'to-letters' ? 1800 : 700,
+      now + noiseDuration
+    );
+    filter.Q.value = 0.8;
+
+    const noiseGain = ctx.createGain();
+    noiseGain.gain.setValueAtTime(0.06, now);
+    noiseGain.gain.exponentialRampToValueAtTime(0.001, now + noiseDuration);
+
+    noise.connect(filter);
+    filter.connect(noiseGain);
+    noiseGain.connect(ctx.destination);
+    noise.start(now);
+    noise.stop(now + noiseDuration);
+  }
 }
 
 export const soundEngine = new KidsShowSoundEngine();

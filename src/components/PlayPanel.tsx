@@ -1,38 +1,27 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ALPHABET, STAGE_THEMES, VOWELS } from '../data/presets';
+import { VOWELS } from '../data/presets';
 import {
   GamePack,
   parseGamePackJson,
   StageThemeId,
   WheelWedgeConfig,
 } from '../types/gamePack';
-import { StageStatePayload, StageTeamState } from '../phaser/ClassroomWheelScene';
-import { PhaserStage, PhaserStageHandle } from './PhaserStage';
-import { soundEngine } from '../utils/sound';
 import {
-  Upload,
-  Maximize2,
-  Minimize2,
-  RotateCw,
-  Lightbulb,
-  Eye,
-  EyeOff,
-  Trophy,
-  ChevronLeft,
-  ChevronRight,
-  Plus,
-  Minus,
-  RotateCcw,
-  Sparkles,
-  CheckCircle2,
-  AlertCircle,
-  SlidersHorizontal,
-} from 'lucide-react';
+  StageStatePayload,
+  StageTeamState,
+  StageViewMode,
+} from '../phaser/ClassroomWheelScene';
+import { PhaserStage, PhaserStageHandle } from './PhaserStage';
+import { HostMenuDrawer } from './HostMenuDrawer';
+import { soundEngine } from '../utils/sound';
+import { AlertCircle, CheckCircle2 } from 'lucide-react';
 
 interface PlayPanelProps {
   pack: GamePack;
   onLoadPack: (pack: GamePack) => void;
   onGoToCreate: () => void;
+  soundEnabled: boolean;
+  onToggleSound: () => void;
 }
 
 type ShowStep = 'READY_TO_SPIN' | 'SPINNING' | 'PICK_LETTER' | 'ROUND_SOLVED';
@@ -47,10 +36,14 @@ export const PlayPanel: React.FC<PlayPanelProps> = ({
   pack,
   onLoadPack,
   onGoToCreate,
+  soundEnabled,
+  onToggleSound,
 }) => {
   const stageRef = useRef<PhaserStageHandle | null>(null);
   const fullscreenContainerRef = useRef<HTMLDivElement | null>(null);
   const jsonInputRef = useRef<HTMLInputElement | null>(null);
+  const pendingSwingTimerRef = useRef<number | null>(null);
+  const loadNoticeTimerRef = useRef<number | null>(null);
 
   const [roundIndex, setRoundIndex] = useState(0);
   const [teams, setTeams] = useState<StageTeamState[]>(() =>
@@ -75,11 +68,49 @@ export const PlayPanel: React.FC<PlayPanelProps> = ({
   const [liveTheme, setLiveTheme] = useState<StageThemeId>(pack.theme);
   const [requireSpin, setRequireSpin] = useState<boolean>(true);
   const [isFullscreen, setIsFullscreen] = useState(false);
-  const [hideControls, setHideControls] = useState(false);
+  const [isHostMenuOpen, setIsHostMenuOpen] = useState(false);
+  const [stageViewMode, setStageViewMode] = useState<StageViewMode>('WHEEL_ACTIVE');
+  const [isLetterResolving, setIsLetterResolving] = useState(false);
   const [loadNotice, setLoadNotice] = useState<{ type: 'ok' | 'err'; text: string } | null>(
     null
   );
   const [isDraggingJson, setIsDraggingJson] = useState(false);
+
+  const isSwinging =
+    stageViewMode === 'SWINGING_TO_LETTERS' || stageViewMode === 'SWINGING_TO_WHEEL';
+  const isInputLocked = showStep === 'SPINNING' || isSwinging || isLetterResolving;
+
+  const clearPendingSwing = useCallback(() => {
+    if (pendingSwingTimerRef.current !== null) {
+      window.clearTimeout(pendingSwingTimerRef.current);
+      pendingSwingTimerRef.current = null;
+    }
+  }, []);
+
+  const prefersReducedMotion = useCallback(
+    () =>
+      typeof window !== 'undefined' &&
+      Boolean(window.matchMedia?.('(prefers-reduced-motion: reduce)').matches),
+    []
+  );
+
+  const schedulePendingSwing = useCallback(
+    (callback: () => void, delay: number) => {
+      clearPendingSwing();
+      pendingSwingTimerRef.current = window.setTimeout(() => {
+        pendingSwingTimerRef.current = null;
+        callback();
+      }, delay);
+    },
+    [clearPendingSwing]
+  );
+
+  const resetStageToWheel = useCallback(() => {
+    clearPendingSwing();
+    setIsLetterResolving(false);
+    setStageViewMode('WHEEL_ACTIVE');
+    stageRef.current?.swingToWheel(true);
+  }, [clearPendingSwing]);
 
   // Reset match state whenever a new pack object is loaded
   const packSignature = useMemo(
@@ -91,6 +122,7 @@ export const PlayPanel: React.FC<PlayPanelProps> = ({
   );
 
   useEffect(() => {
+    resetStageToWheel();
     const firstPhrase = pack.puzzles[0]?.phrase ?? '';
     const initRev = getInitialRevealed(firstPhrase, pack.autoRevealFirstLetter);
     setRoundIndex(0);
@@ -106,7 +138,7 @@ export const PlayPanel: React.FC<PlayPanelProps> = ({
     setTeacherPrompt(
       `${pack.teams[0]?.name ?? 'Team 1'} is up first! Press Space or click Spin Wheel.`
     );
-  }, [packSignature, pack]);
+  }, [packSignature, pack, resetStageToWheel]);
 
   useEffect(() => {
     const onFsChange = () => {
@@ -115,6 +147,17 @@ export const PlayPanel: React.FC<PlayPanelProps> = ({
     document.addEventListener('fullscreenchange', onFsChange);
     return () => document.removeEventListener('fullscreenchange', onFsChange);
   }, []);
+
+  useEffect(
+    () => () => {
+      clearPendingSwing();
+      if (loadNoticeTimerRef.current !== null) {
+        window.clearTimeout(loadNoticeTimerRef.current);
+        loadNoticeTimerRef.current = null;
+      }
+    },
+    [clearPendingSwing]
+  );
 
   const currentPuzzle = pack.puzzles[roundIndex] ?? pack.puzzles[0];
   const activeTeam = teams[activeTeamIndex] ?? teams[0];
@@ -131,6 +174,7 @@ export const PlayPanel: React.FC<PlayPanelProps> = ({
 
   const loadRound = useCallback(
     (nextIndex: number, keepTeamIndex?: number) => {
+      resetStageToWheel();
       const clamped = Math.max(0, Math.min(pack.puzzles.length - 1, nextIndex));
       const puzzle = pack.puzzles[clamped];
       const initRev = getInitialRevealed(puzzle?.phrase ?? '', pack.autoRevealFirstLetter);
@@ -151,7 +195,13 @@ export const PlayPanel: React.FC<PlayPanelProps> = ({
         `Round ${clamped + 1}: ${teams[nextTeamIdx]?.name ?? 'Team 1'} spins first!`
       );
     },
-    [pack.autoRevealFirstLetter, pack.puzzles, pack.showClueByDefault, teams]
+    [
+      pack.autoRevealFirstLetter,
+      pack.puzzles,
+      pack.showClueByDefault,
+      resetStageToWheel,
+      teams,
+    ]
   );
 
   const advanceToNextTeam = useCallback(() => {
@@ -162,21 +212,36 @@ export const PlayPanel: React.FC<PlayPanelProps> = ({
   }, [activeTeamIndex, teams.length]);
 
   const handleTriggerSpin = useCallback(() => {
-    if (showStep === 'SPINNING' || showStep === 'ROUND_SOLVED') return;
+    if (isInputLocked || showStep !== 'READY_TO_SPIN' || stageViewMode !== 'WHEEL_ACTIVE') {
+      return;
+    }
+    clearPendingSwing();
     setShowStep('SPINNING');
     setActiveWedge(null);
     setTeacherPrompt(`${activeTeam?.name ?? 'Team'} is spinning the wheel...`);
     stageRef.current?.triggerSpin();
-  }, [activeTeam?.name, showStep]);
+  }, [
+    activeTeam?.name,
+    clearPendingSwing,
+    isInputLocked,
+    showStep,
+    stageViewMode,
+  ]);
 
   const handleSpinComplete = useCallback(
     (wedge: WheelWedgeConfig) => {
+      clearPendingSwing();
       setActiveWedge(wedge);
 
       if (wedge.type === 'SKIP_TURN') {
         soundEngine.playWrongGuess();
         stageRef.current?.sympathizeMascot();
-        stageRef.current?.showCallout('SKIP TURN!', 'Next team steps up to the wheel!', '#E2E8F0', '#0F172A');
+        stageRef.current?.showCallout(
+          'SKIP TURN!',
+          'Next team steps up to the wheel!',
+          '#E2E8F0',
+          '#0F172A'
+        );
         const nextIdx = advanceToNextTeam();
         setShowStep('READY_TO_SPIN');
         setTeacherPrompt(`Skip Turn! Now it's ${teams[nextIdx]?.name ?? 'next team'}'s turn.`);
@@ -191,10 +256,17 @@ export const PlayPanel: React.FC<PlayPanelProps> = ({
             i === activeTeamIndex ? { ...t, score: Math.floor(t.score / 2) } : t
           )
         );
-        stageRef.current?.showCallout('OOPS! HALF POINTS!', 'Keep cheering — next team spins!', '#334155', '#FFFFFF');
+        stageRef.current?.showCallout(
+          'OOPS! HALF POINTS!',
+          'Keep cheering — next team spins!',
+          '#334155',
+          '#FFFFFF'
+        );
         const nextIdx = advanceToNextTeam();
         setShowStep('READY_TO_SPIN');
-        setTeacherPrompt(`Oops! ${activeTeam?.name} kept half their points. ${teams[nextIdx]?.name} is up!`);
+        setTeacherPrompt(
+          `Oops! ${activeTeam?.name} kept half their points. ${teams[nextIdx]?.name} is up!`
+        );
         return;
       }
 
@@ -204,50 +276,75 @@ export const PlayPanel: React.FC<PlayPanelProps> = ({
         setTeams((prev) =>
           prev.map((t, i) => (i === activeTeamIndex ? { ...t, score: 0 } : t))
         );
-        stageRef.current?.showCallout('BANKRUPT!', 'Score resets — next team spins!', '#0F172A', '#F8FAFC');
+        stageRef.current?.showCallout(
+          'BANKRUPT!',
+          'Score resets — next team spins!',
+          '#0F172A',
+          '#F8FAFC'
+        );
         const nextIdx = advanceToNextTeam();
         setShowStep('READY_TO_SPIN');
         setTeacherPrompt(`Bankrupt! ${teams[nextIdx]?.name} is up next.`);
         return;
       }
 
-      if (wedge.type === 'FREE_LETTER') {
-        soundEngine.playBonusSparkle();
-        stageRef.current?.celebrateMascot(false);
-        stageRef.current?.showCallout('FREE LETTER!', 'Pick any letter — safe even on a miss!', '#10B981', '#FFFFFF');
-        setShowStep('PICK_LETTER');
-        setTeacherPrompt(`Free Letter! Let ${activeTeam?.name} guess any letter safely.`);
-        return;
-      }
-
-      if (wedge.type === 'DOUBLE_POINTS') {
-        soundEngine.playBonusSparkle();
-        stageRef.current?.celebrateMascot(false);
-        stageRef.current?.showCallout('STAR x2 BONUS!', `${wedge.value * 2} points per matching letter!`, '#FACC15', '#0F172A');
-        setShowStep('PICK_LETTER');
-        setTeacherPrompt(`Star x2! Click or type the letter ${activeTeam?.name} shouts out.`);
-        return;
-      }
-
-      // Standard POINTS wedge
       soundEngine.playBonusSparkle();
-      stageRef.current?.showCallout(
-        `${wedge.value} POINTS!`,
-        `${activeTeam?.name ?? 'Team'}, shout out a letter!`,
-        wedge.color,
-        wedge.textColor
-      );
+      if (wedge.type === 'FREE_LETTER') {
+        stageRef.current?.celebrateMascot(false);
+        stageRef.current?.showCallout(
+          'FREE LETTER!',
+          'Pick any letter — safe even on a miss!',
+          '#10B981',
+          '#FFFFFF'
+        );
+        setTeacherPrompt(`Free Letter! Let ${activeTeam?.name} guess any letter safely.`);
+      } else if (wedge.type === 'DOUBLE_POINTS') {
+        stageRef.current?.celebrateMascot(false);
+        stageRef.current?.showCallout(
+          'STAR x2 BONUS!',
+          `${wedge.value * 2} points per matching letter!`,
+          '#FACC15',
+          '#0F172A'
+        );
+        setTeacherPrompt(`Star x2! Click or type the letter ${activeTeam?.name} shouts out.`);
+      } else {
+        stageRef.current?.showCallout(
+          `${wedge.value} POINTS!`,
+          `${activeTeam?.name ?? 'Team'}, shout out a letter!`,
+          wedge.color,
+          wedge.textColor
+        );
+        setTeacherPrompt(
+          `Landed on ${wedge.value}! Click or type the letter ${activeTeam?.name} calls out.`
+        );
+      }
+
       setShowStep('PICK_LETTER');
-      setTeacherPrompt(
-        `Landed on ${wedge.value}! Click or type the letter ${activeTeam?.name} calls out.`
+      setIsLetterResolving(true);
+      schedulePendingSwing(
+        () => {
+          setIsLetterResolving(false);
+          stageRef.current?.swingToLetters();
+        },
+        prefersReducedMotion() ? 80 : 300
       );
     },
-    [activeTeam?.name, activeTeamIndex, advanceToNextTeam, teams]
+    [
+      activeTeam?.name,
+      activeTeamIndex,
+      advanceToNextTeam,
+      clearPendingSwing,
+      prefersReducedMotion,
+      schedulePendingSwing,
+      teams,
+    ]
   );
 
   const awardRoundSolved = useCallback(
     (bonusPoints = 500) => {
       if (!currentPuzzle || showStep === 'ROUND_SOLVED') return;
+      clearPendingSwing();
+      setIsLetterResolving(false);
       soundEngine.playRoundSolved();
 
       const allLetters = uniquePuzzleLetters;
@@ -272,21 +369,31 @@ export const PlayPanel: React.FC<PlayPanelProps> = ({
         `${activeTeam?.name ?? 'Team'} solved "${currentPuzzle.phrase}" (+${bonusPoints} bonus)! Click Next Round when ready.`
       );
     },
-    [activeTeam?.name, activeTeamIndex, currentPuzzle, showStep, uniquePuzzleLetters]
+    [
+      activeTeam?.name,
+      activeTeamIndex,
+      clearPendingSwing,
+      currentPuzzle,
+      showStep,
+      uniquePuzzleLetters,
+    ]
   );
 
   const handleTeacherPickLetter = useCallback(
     (rawLetter: string) => {
-      if (!currentPuzzle || showStep === 'SPINNING' || showStep === 'ROUND_SOLVED') return;
+      if (!currentPuzzle || isInputLocked || showStep === 'ROUND_SOLVED') return;
       const letter = rawLetter.toUpperCase();
-      if (usedLetters.has(letter)) return;
+      if (!/^[A-Z]$/.test(letter) || usedLetters.has(letter)) return;
 
       const isVowel = VOWELS.has(letter);
-      const canGuessWithoutSpin =
-        !requireSpin || (isVowel && pack.freeVowels) || (isVowel && !pack.freeVowels);
-
-      if (showStep === 'READY_TO_SPIN' && !canGuessWithoutSpin) {
-        setTeacherPrompt('Spin the wheel first, or turn off "Require Spin" in the dock.');
+      if (!isVowel && requireSpin && showStep !== 'PICK_LETTER') {
+        setTeacherPrompt('Spin the wheel before picking a consonant!');
+        stageRef.current?.showCallout(
+          'SPIN FIRST!',
+          'Spin the wheel before picking a consonant!',
+          '#F59E0B',
+          '#0F172A'
+        );
         return;
       }
 
@@ -297,10 +404,32 @@ export const PlayPanel: React.FC<PlayPanelProps> = ({
           setTeacherPrompt(
             `${activeTeam?.name} needs ${pack.vowelCost} points to buy a vowel.`
           );
+          stageRef.current?.showCallout(
+            'NEED MORE POINTS!',
+            `Vowels cost ${pack.vowelCost} pts!`,
+            '#F97316',
+            '#FFFFFF'
+          );
           return;
         }
         vowelDeduction = pack.vowelCost;
       }
+
+      clearPendingSwing();
+      const finishResolution = () => {
+        setShowStep('READY_TO_SPIN');
+        setActiveWedge(null);
+        if (stageViewMode === 'LETTERS_ACTIVE') {
+          setIsLetterResolving(true);
+          schedulePendingSwing(
+            () => {
+              setIsLetterResolving(false);
+              stageRef.current?.swingToWheel();
+            },
+            prefersReducedMotion() ? 120 : 520
+          );
+        }
+      };
 
       const nextUsed = new Set(usedLetters);
       nextUsed.add(letter);
@@ -350,11 +479,10 @@ export const PlayPanel: React.FC<PlayPanelProps> = ({
           '#FFFFFF'
         );
 
-        setShowStep('READY_TO_SPIN');
-        setActiveWedge(null);
         setTeacherPrompt(
           `Found ${occurrences} "${letter}"! ${activeTeam?.name} goes again — Spin, guess a vowel, or Solve!`
         );
+        finishResolution();
       } else {
         if (vowelDeduction > 0) {
           setTeams((prev) =>
@@ -376,9 +504,8 @@ export const PlayPanel: React.FC<PlayPanelProps> = ({
             '#3B82F6',
             '#FFFFFF'
           );
-          setShowStep('READY_TO_SPIN');
-          setActiveWedge(null);
           setTeacherPrompt(`No "${letter}", but Free Letter keeps ${activeTeam?.name}'s turn!`);
+          finishResolution();
         } else {
           const nextIdx = advanceToNextTeam();
           stageRef.current?.showCallout(
@@ -387,11 +514,10 @@ export const PlayPanel: React.FC<PlayPanelProps> = ({
             '#F97316',
             '#FFFFFF'
           );
-          setShowStep('READY_TO_SPIN');
-          setActiveWedge(null);
           setTeacherPrompt(
             `No "${letter}" on the board. Turn passes to ${teams[nextIdx]?.name ?? 'next team'}.`
           );
+          finishResolution();
         }
       }
     },
@@ -402,17 +528,58 @@ export const PlayPanel: React.FC<PlayPanelProps> = ({
       activeWedge,
       advanceToNextTeam,
       awardRoundSolved,
+      clearPendingSwing,
       currentPuzzle,
+      isInputLocked,
       pack.freeVowels,
       pack.vowelCost,
+      prefersReducedMotion,
       requireSpin,
       revealedLetters,
+      schedulePendingSwing,
       showStep,
+      stageViewMode,
       teams,
       uniquePuzzleLetters,
       usedLetters,
     ]
   );
+
+  const handleStageViewModeChange = useCallback(
+    (mode: StageViewMode) => {
+      clearPendingSwing();
+      setStageViewMode(mode);
+    },
+    [clearPendingSwing]
+  );
+
+  const handleToggleStageView = useCallback(() => {
+    if (isInputLocked || showStep === 'ROUND_SOLVED') return;
+    clearPendingSwing();
+    if (stageViewMode === 'WHEEL_ACTIVE') {
+      stageRef.current?.swingToLetters();
+    } else if (stageViewMode === 'LETTERS_ACTIVE') {
+      stageRef.current?.swingToWheel();
+    }
+  }, [clearPendingSwing, isInputLocked, showStep, stageViewMode]);
+
+  const handleTeamPodiumClick = useCallback(
+    (teamIdx: number) => {
+      if (showStep === 'SPINNING') return;
+      setActiveTeamIndex(teamIdx);
+      setTeacherPrompt(`Switched turn to ${teams[teamIdx]?.name ?? 'Team'}.`);
+    },
+    [showStep, teams]
+  );
+
+  const handleNextRoundClick = useCallback(() => {
+    if (roundIndex < pack.puzzles.length - 1) {
+      loadRound(roundIndex + 1);
+      return;
+    }
+    setTeams((prev) => prev.map((team) => ({ ...team, score: 0 })));
+    loadRound(0, 0);
+  }, [loadRound, pack.puzzles.length, roundIndex]);
 
   const handleRevealHintLetter = () => {
     if (showStep === 'ROUND_SOLVED' || unrevealedPuzzleLetters.length === 0) return;
@@ -446,16 +613,36 @@ export const PlayPanel: React.FC<PlayPanelProps> = ({
     );
   };
 
-  const handleJsonFile = async (file: File) => {
-    const text = await file.text();
-    const res = parseGamePackJson(text);
-    if (res.error || !res.pack) {
-      setLoadNotice({ type: 'err', text: res.error ?? 'Invalid JSON file.' });
-      return;
+  const showLoadNotice = useCallback((type: 'ok' | 'err', text: string) => {
+    if (loadNoticeTimerRef.current !== null) {
+      window.clearTimeout(loadNoticeTimerRef.current);
     }
-    onLoadPack(res.pack);
-    setLoadNotice({ type: 'ok', text: `Loaded "${res.pack.title}" (${res.pack.puzzles.length} rounds).` });
-    window.setTimeout(() => setLoadNotice(null), 4500);
+    setLoadNotice({ type, text });
+    loadNoticeTimerRef.current = window.setTimeout(() => {
+      loadNoticeTimerRef.current = null;
+      setLoadNotice(null);
+    }, 4500);
+  }, []);
+
+  const handleJsonFile = async (file: File) => {
+    try {
+      const text = await file.text();
+      const res = parseGamePackJson(text);
+      if (res.error || !res.pack) {
+        showLoadNotice('err', res.error ?? 'Invalid JSON file.');
+        return;
+      }
+      onLoadPack(res.pack);
+      showLoadNotice(
+        'ok',
+        `Loaded "${res.pack.title}" (${res.pack.puzzles.length} rounds).`
+      );
+    } catch {
+      showLoadNotice(
+        'err',
+        'Could not read that file. Please select a valid .json settings file.'
+      );
+    }
   };
 
   const toggleFullscreen = async () => {
@@ -471,32 +658,84 @@ export const PlayPanel: React.FC<PlayPanelProps> = ({
     }
   };
 
-  // Teacher computer keyboard shortcuts (Space = Spin, A-Z = Letter, ArrowRight = Next Round on solved)
+  // Teacher computer keyboard shortcuts (Space = Spin, A-Z = Letter, Tab = Swing, M/Esc = Menu)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
-      if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT')) {
+      if (
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT')
+      ) {
+        return;
+      }
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+
+      if (
+        (e.code === 'KeyM' || e.key === 'm' || e.key === 'M') &&
+        (isHostMenuOpen || stageViewMode !== 'LETTERS_ACTIVE')
+      ) {
+        e.preventDefault();
+        setIsHostMenuOpen((open) => !open);
+        return;
+      }
+
+      if (e.key === 'Escape') {
+        if (isHostMenuOpen) {
+          e.preventDefault();
+          setIsHostMenuOpen(false);
+        } else if (!document.fullscreenElement) {
+          e.preventDefault();
+          setIsHostMenuOpen(true);
+        }
+        return;
+      }
+
+      if (isHostMenuOpen) return;
+
+      if (e.key === 'Tab') {
+        e.preventDefault();
+        handleToggleStageView();
         return;
       }
 
       if (e.code === 'Space') {
-        if (showStep === 'READY_TO_SPIN') {
-          e.preventDefault();
+        e.preventDefault();
+        if (
+          showStep === 'READY_TO_SPIN' &&
+          stageViewMode === 'WHEEL_ACTIVE' &&
+          !isInputLocked
+        ) {
           handleTriggerSpin();
         }
         return;
       }
 
-      if (/^[a-zA-Z]$/.test(e.key)) {
+      if (/^[a-zA-Z]$/.test(e.key) && !isInputLocked && showStep !== 'ROUND_SOLVED') {
         const ch = e.key.toUpperCase();
-        if (showStep === 'PICK_LETTER' || !requireSpin || VOWELS.has(ch)) {
+        if (stageViewMode === 'LETTERS_ACTIVE') {
+          handleTeacherPickLetter(ch);
+        } else if (
+          stageViewMode === 'WHEEL_ACTIVE' &&
+          (!requireSpin || VOWELS.has(ch))
+        ) {
           handleTeacherPickLetter(ch);
         }
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [handleTeacherPickLetter, handleTriggerSpin, requireSpin, showStep]);
+  }, [
+    handleTeacherPickLetter,
+    handleToggleStageView,
+    handleTriggerSpin,
+    isHostMenuOpen,
+    isInputLocked,
+    requireSpin,
+    showStep,
+    stageViewMode,
+  ]);
 
   const stageState: StageStatePayload = useMemo(
     () => ({
@@ -510,28 +749,52 @@ export const PlayPanel: React.FC<PlayPanelProps> = ({
       wedges: pack.wedges,
       teams,
       activeTeamIndex,
-      canSpin: showStep === 'READY_TO_SPIN',
+      canSpin:
+        showStep === 'READY_TO_SPIN' &&
+        stageViewMode === 'WHEEL_ACTIVE' &&
+        !isLetterResolving,
       roundSolved: showStep === 'ROUND_SOLVED',
       solvedByTeamName,
+      usedLetters: Array.from(usedLetters),
+      freeVowels: pack.freeVowels,
+      vowelCost: pack.vowelCost,
+      requireSpin,
+      canPickConsonant:
+        !isInputLocked &&
+        showStep !== 'ROUND_SOLVED' &&
+        (showStep === 'PICK_LETTER' || !requireSpin),
+      canPickVowel:
+        !isInputLocked &&
+        showStep !== 'ROUND_SOLVED' &&
+        (pack.freeVowels ||
+          activeWedge?.type === 'FREE_LETTER' ||
+          (activeTeam?.score ?? 0) >= pack.vowelCost),
+      canToggleStageView: !isInputLocked && showStep !== 'ROUND_SOLVED',
     }),
     [
+      activeTeam?.score,
       activeTeamIndex,
+      activeWedge?.type,
       currentPuzzle,
+      isInputLocked,
+      isLetterResolving,
       liveTheme,
+      pack.freeVowels,
       pack.puzzles.length,
       pack.title,
+      pack.vowelCost,
       pack.wedges,
+      requireSpin,
       revealedLetters,
       roundIndex,
       showClue,
       showStep,
       solvedByTeamName,
+      stageViewMode,
       teams,
+      usedLetters,
     ]
   );
-
-  const consonants = ALPHABET.filter((l) => !VOWELS.has(l));
-  const vowels = ALPHABET.filter((l) => VOWELS.has(l));
 
   return (
     <div
@@ -547,11 +810,8 @@ export const PlayPanel: React.FC<PlayPanelProps> = ({
         const file = e.dataTransfer.files?.[0];
         if (file) void handleJsonFile(file);
       }}
-      className={`min-h-[calc(100vh-64px)] bg-slate-950 text-slate-100 flex flex-col ${
-        isFullscreen ? 'p-3 justify-between overflow-y-auto' : 'px-4 sm:px-6 py-4'
-      }`}
+      className="relative w-screen h-screen overflow-hidden bg-slate-950 text-slate-100 select-none"
     >
-      {/* Hidden JSON File Input */}
       <input
         ref={jsonInputRef}
         type="file"
@@ -564,384 +824,84 @@ export const PlayPanel: React.FC<PlayPanelProps> = ({
         className="hidden"
       />
 
-      {/* Compact Play Header Bar (JSON Loader + Live Theme Switcher + Fullscreen) */}
-      <div className="mx-auto w-full max-w-[1280px] flex flex-wrap items-center justify-between gap-3 mb-3">
-        <div className="flex flex-wrap items-center gap-3 min-w-0">
-          <button
-            type="button"
-            onClick={() => jsonInputRef.current?.click()}
-            className="h-9 px-3.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold flex items-center gap-2 whitespace-nowrap cursor-pointer transition-colors"
-          >
-            <Upload className="w-3.5 h-3.5" />
-            <span>Load .json Pack</span>
-          </button>
-
-          <div className="flex items-center gap-2 text-xs text-slate-300 truncate">
-            <span className="font-semibold text-white truncate max-w-[220px]">
-              {pack.title}
-            </span>
-            <span aria-hidden="true" className="text-slate-600">
-              ·
-            </span>
-            <span className="font-mono tabular-nums text-amber-300">
-              Round {roundIndex + 1}/{pack.puzzles.length}
-            </span>
-          </div>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2">
-          {/* Quick Live Theme Switcher */}
-          <div className="flex items-center gap-1 p-0.5 rounded-lg bg-slate-900 border border-slate-800">
-            {(Object.keys(STAGE_THEMES) as StageThemeId[]).map((tid) => (
-              <button
-                key={tid}
-                type="button"
-                onClick={() => setLiveTheme(tid)}
-                className={`px-2.5 py-1 rounded-md text-xs font-medium whitespace-nowrap cursor-pointer transition-colors ${
-                  liveTheme === tid
-                    ? 'bg-amber-400 text-slate-950 font-bold'
-                    : 'text-slate-400 hover:text-white'
-                }`}
-              >
-                {STAGE_THEMES[tid].name.split(' ')[0]}
-              </button>
-            ))}
-          </div>
-
-          <button
-            type="button"
-            onClick={() => setHideControls((v) => !v)}
-            className="h-8 px-3 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 text-xs font-medium text-slate-200 flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
-          >
-            <SlidersHorizontal className="w-3.5 h-3.5" />
-            <span>{hideControls ? 'Show Controls' : 'TV Only'}</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={toggleFullscreen}
-            className="h-8 px-3 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 text-xs font-medium text-slate-200 flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
-          >
-            {isFullscreen ? (
-              <>
-                <Minimize2 className="w-3.5 h-3.5" />
-                <span>Exit TV Fullscreen</span>
-              </>
-            ) : (
-              <>
-                <Maximize2 className="w-3.5 h-3.5" />
-                <span>TV Fullscreen</span>
-              </>
-            )}
-          </button>
-        </div>
-      </div>
-
-      {isDraggingJson && (
-        <div className="mx-auto w-full max-w-[1280px] mb-3 rounded-lg border-2 border-dashed border-amber-400 bg-amber-400/10 py-3 text-center text-sm font-semibold text-amber-300">
-          Drop your classroom .json settings file anywhere to load it onto the TV stage!
-        </div>
-      )}
-
-      {loadNotice && (
-        <div
-          role="status"
-          className={`mx-auto w-full max-w-[1280px] mb-3 rounded-lg px-4 py-2.5 text-xs font-semibold flex items-center gap-2 border ${
-            loadNotice.type === 'ok'
-              ? 'bg-emerald-950/70 text-emerald-200 border-emerald-700/60'
-              : 'bg-rose-950/70 text-rose-200 border-rose-700/60'
-          }`}
-        >
-          {loadNotice.type === 'ok' ? (
-            <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
-          ) : (
-            <AlertCircle className="w-4 h-4 text-rose-400 shrink-0" />
-          )}
-          <span>{loadNotice.text}</span>
-        </div>
-      )}
-
-      {/* THE PHASER.JS ANIMATED TV SHOW STAGE */}
-      <div className="mx-auto w-full max-w-[1120px]">
+      <div className="absolute inset-0">
         <PhaserStage
           ref={stageRef}
           stageState={stageState}
           onSpinComplete={handleSpinComplete}
           onWheelHubClick={handleTriggerSpin}
+          onLetterClick={handleTeacherPickLetter}
+          onTeamPodiumClick={handleTeamPodiumClick}
+          onNextRoundClick={handleNextRoundClick}
+          onToggleStageViewClick={handleToggleStageView}
+          onStageViewModeChange={handleStageViewModeChange}
         />
       </div>
 
-      {/* TEACHER COMPUTER CONTROL DOCK */}
-      {!hideControls && (
-        <section
-          aria-label="Teacher Control Console"
-          className="mx-auto w-full max-w-[1280px] mt-4 rounded-xl bg-slate-900 border border-slate-800 p-4 space-y-4"
+      <HostMenuDrawer
+        isOpen={isHostMenuOpen}
+        onToggleOpen={() => setIsHostMenuOpen((open) => !open)}
+        onClose={() => setIsHostMenuOpen(false)}
+        packTitle={pack.title}
+        roundIndex={roundIndex}
+        totalRounds={pack.puzzles.length}
+        currentPuzzle={currentPuzzle}
+        teacherPrompt={teacherPrompt}
+        liveTheme={liveTheme}
+        onSelectTheme={setLiveTheme}
+        showClue={showClue}
+        onToggleClue={() => setShowClue((visible) => !visible)}
+        roundSolved={showStep === 'ROUND_SOLVED'}
+        isSpinning={isInputLocked}
+        remainingHintCount={unrevealedPuzzleLetters.length}
+        onPreviousRound={() => loadRound(roundIndex - 1)}
+        onNextRound={() => loadRound(roundIndex + 1)}
+        onAwardSolve={() => awardRoundSolved(500)}
+        onRevealHintLetter={handleRevealHintLetter}
+        isLettersView={stageViewMode === 'LETTERS_ACTIVE'}
+        onToggleStageView={handleToggleStageView}
+        teams={teams}
+        activeTeamIndex={activeTeamIndex}
+        onSelectTeam={handleTeamPodiumClick}
+        onAdjustTeamScore={adjustTeamScore}
+        onResetScores={() => {
+          setTeams((prev) => prev.map((team) => ({ ...team, score: 0 })));
+          setTeacherPrompt('All team scores reset to 0.');
+        }}
+        requireSpin={requireSpin}
+        onToggleRequireSpin={() => setRequireSpin((required) => !required)}
+        soundEnabled={soundEnabled}
+        onToggleSound={onToggleSound}
+        isFullscreen={isFullscreen}
+        onToggleFullscreen={toggleFullscreen}
+        onOpenJsonPicker={() => jsonInputRef.current?.click()}
+        onBackToCreate={onGoToCreate}
+      />
+
+      {isDraggingJson && (
+        <div className="pointer-events-none absolute inset-0 z-50 flex items-center justify-center bg-slate-950/70 p-6 backdrop-blur-[2px]">
+          <div className="rounded-2xl border-2 border-dashed border-amber-300 bg-amber-400/10 px-8 py-6 text-center text-sm font-semibold text-amber-200 shadow-2xl">
+            Drop your classroom .json settings file to load it onto the TV stage!
+          </div>
+        </div>
+      )}
+
+      {loadNotice !== null && (
+        <div
+          role="status"
+          className={`absolute bottom-4 left-1/2 z-50 flex max-w-[calc(100vw-2rem)] -translate-x-1/2 items-center gap-2 rounded-xl border px-4 py-2.5 text-xs font-semibold shadow-2xl ${
+            loadNotice.type === 'ok'
+              ? 'border-emerald-700/60 bg-emerald-950/90 text-emerald-200'
+              : 'border-rose-700/60 bg-rose-950/90 text-rose-200'
+          }`}
         >
-          {/* Row 1: Prompt + Main Action Buttons */}
-          <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 pb-3 border-b border-slate-800">
-            <div className="min-w-0">
-              <div className="flex items-center gap-2 text-xs text-amber-300 font-semibold">
-                <span>Teacher Console</span>
-                <span aria-hidden="true" className="text-slate-600">
-                  ·
-                </span>
-                <span className="text-slate-400">
-                  Answer: <span className="font-mono text-slate-300">{currentPuzzle?.phrase}</span>
-                </span>
-              </div>
-              <p className="text-sm font-medium text-white mt-0.5 truncate">{teacherPrompt}</p>
-            </div>
-
-            <div className="flex flex-wrap items-center gap-2 shrink-0">
-              <button
-                type="button"
-                disabled={showStep === 'SPINNING' || showStep === 'ROUND_SOLVED'}
-                onClick={handleTriggerSpin}
-                className="h-10 px-4 rounded-lg bg-amber-400 hover:bg-amber-300 disabled:bg-slate-800 disabled:text-slate-500 text-slate-950 font-display font-bold text-sm flex items-center gap-2 whitespace-nowrap cursor-pointer transition-colors"
-              >
-                <RotateCw className={`w-4 h-4 ${showStep === 'SPINNING' ? 'animate-spin' : ''}`} />
-                <span>Spin Wheel</span>
-              </button>
-
-              <button
-                type="button"
-                disabled={showStep === 'ROUND_SOLVED' || unrevealedPuzzleLetters.length === 0}
-                onClick={handleRevealHintLetter}
-                className="h-10 px-3.5 rounded-lg bg-sky-500/20 hover:bg-sky-500/30 border border-sky-500/40 disabled:opacity-40 text-sky-200 font-semibold text-xs flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
-              >
-                <Lightbulb className="w-4 h-4" />
-                <span>Hint Letter</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setShowClue((v) => !v)}
-                className="h-10 px-3.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 font-semibold text-xs flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
-              >
-                {showClue ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                <span>{showClue ? 'Hide Clue' : 'Show Clue'}</span>
-              </button>
-
-              <button
-                type="button"
-                disabled={showStep === 'ROUND_SOLVED'}
-                onClick={() => awardRoundSolved(500)}
-                className="h-10 px-4 rounded-lg bg-emerald-500 hover:bg-emerald-400 disabled:bg-slate-800 disabled:text-slate-500 text-slate-950 font-display font-bold text-xs sm:text-sm flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
-              >
-                <Trophy className="w-4 h-4" />
-                <span>Solved! (+500)</span>
-              </button>
-
-              <div className="flex items-center gap-1 ml-1">
-                <button
-                  type="button"
-                  disabled={roundIndex <= 0}
-                  onClick={() => loadRound(roundIndex - 1)}
-                  aria-label="Previous round"
-                  className="h-10 px-2.5 rounded-lg bg-slate-800 hover:bg-slate-700 disabled:opacity-35 text-slate-200 cursor-pointer"
-                >
-                  <ChevronLeft className="w-4 h-4" />
-                </button>
-                <button
-                  type="button"
-                  disabled={roundIndex >= pack.puzzles.length - 1}
-                  onClick={() => loadRound(roundIndex + 1)}
-                  className="h-10 px-3.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 disabled:bg-slate-800 disabled:text-slate-500 text-white font-semibold text-xs flex items-center gap-1 whitespace-nowrap cursor-pointer"
-                >
-                  <span>Next Round</span>
-                  <ChevronRight className="w-4 h-4" />
-                </button>
-              </div>
-            </div>
-          </div>
-
-          {/* Row 2: Teams Quick Switch & Letter Pad */}
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
-            {/* Teams Column */}
-            <div className="lg:col-span-4 space-y-2.5">
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-semibold text-slate-300">
-                  Active Team (click to switch turn)
-                </span>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setTeams((prev) => prev.map((t) => ({ ...t, score: 0 })));
-                    setTeacherPrompt('All team scores reset to 0.');
-                  }}
-                  className="text-xs text-slate-400 hover:text-white flex items-center gap-1 cursor-pointer"
-                >
-                  <RotateCcw className="w-3 h-3" />
-                  <span>Reset Scores</span>
-                </button>
-              </div>
-
-              <div className="space-y-2">
-                {teams.map((team, idx) => {
-                  const isActive = idx === activeTeamIndex;
-                  return (
-                    <div
-                      key={team.id}
-                      className={`rounded-lg p-2 flex items-center justify-between gap-2 border transition-colors ${
-                        isActive
-                          ? 'bg-slate-800 border-amber-400'
-                          : 'bg-slate-950/60 border-slate-800 hover:border-slate-700'
-                      }`}
-                    >
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setActiveTeamIndex(idx);
-                          setTeacherPrompt(`Switched turn to ${team.name}.`);
-                        }}
-                        className="flex-1 flex items-center gap-2.5 text-left min-w-0 cursor-pointer"
-                      >
-                        <span
-                          className="w-3.5 h-3.5 rounded-sm shrink-0"
-                          style={{ backgroundColor: team.color }}
-                        />
-                        <span className="font-display font-bold text-sm text-white truncate">
-                          {team.name}
-                        </span>
-                        {isActive && (
-                          <span className="text-[11px] font-semibold text-amber-300 whitespace-nowrap">
-                            · Turn
-                          </span>
-                        )}
-                      </button>
-
-                      <div className="flex items-center gap-1 shrink-0">
-                        <span className="font-mono tabular-nums text-sm font-bold text-emerald-400 mr-1.5">
-                          {team.score}
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() => adjustTeamScore(idx, -100)}
-                          aria-label={`Subtract 100 points from ${team.name}`}
-                          className="h-7 w-7 rounded bg-slate-800 hover:bg-slate-700 text-slate-300 flex items-center justify-center cursor-pointer"
-                        >
-                          <Minus className="w-3.5 h-3.5" />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => adjustTeamScore(idx, 100)}
-                          aria-label={`Add 100 points to ${team.name}`}
-                          className="h-7 w-7 rounded bg-slate-800 hover:bg-slate-700 text-amber-300 flex items-center justify-center cursor-pointer"
-                        >
-                          <Plus className="w-3.5 h-3.5" />
-                        </button>
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-
-              <div className="pt-1 flex items-center justify-between text-xs text-slate-400">
-                <label className="flex items-center gap-2 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={requireSpin}
-                    onChange={(e) => setRequireSpin(e.target.checked)}
-                    className="accent-amber-400"
-                  />
-                  <span>Require spin before consonant</span>
-                </label>
-                <button
-                  type="button"
-                  onClick={onGoToCreate}
-                  className="text-indigo-400 hover:text-indigo-300 font-medium cursor-pointer whitespace-nowrap"
-                >
-                  Edit Pack
-                </button>
-              </div>
-            </div>
-
-            {/* A-Z Letter Input Pad */}
-            <div className="lg:col-span-8 space-y-3">
-              <div className="flex items-center justify-between text-xs">
-                <span className="font-semibold text-slate-300">
-                  Teacher Letter Pad (click or press A–Z on keyboard)
-                </span>
-                <span className="text-slate-400 flex items-center gap-1.5">
-                  <Sparkles className="w-3.5 h-3.5 text-amber-400" />
-                  <span>
-                    {pack.freeVowels
-                      ? 'Vowels are Free'
-                      : `Vowels cost ${pack.vowelCost} pts`}
-                  </span>
-                </span>
-              </div>
-
-              <div className="grid grid-cols-7 sm:grid-cols-11 gap-1.5">
-                {consonants.map((letter) => {
-                  const isUsed = usedLetters.has(letter);
-                  const isHit = revealedLetters.includes(letter);
-                  const canClick =
-                    !isUsed &&
-                    showStep !== 'SPINNING' &&
-                    showStep !== 'ROUND_SOLVED' &&
-                    (showStep === 'PICK_LETTER' || !requireSpin);
-
-                  return (
-                    <button
-                      key={letter}
-                      type="button"
-                      disabled={!canClick}
-                      onClick={() => handleTeacherPickLetter(letter)}
-                      className={`h-10 rounded-lg font-display font-bold text-base transition-all ${
-                        isUsed
-                          ? isHit
-                            ? 'bg-emerald-950/70 text-emerald-400/70 border border-emerald-700/40 line-through cursor-not-allowed'
-                            : 'bg-slate-950 text-slate-600 border border-slate-800 line-through cursor-not-allowed'
-                          : canClick
-                          ? 'bg-white hover:bg-amber-300 active:scale-95 text-slate-950 cursor-pointer shadow-xs'
-                          : 'bg-slate-800/80 text-slate-500 border border-slate-800 cursor-not-allowed'
-                      }`}
-                    >
-                      {letter}
-                    </button>
-                  );
-                })}
-              </div>
-
-              <div className="flex items-center gap-2 pt-1">
-                <span className="text-xs font-semibold text-amber-300 whitespace-nowrap mr-1">
-                  Vowels:
-                </span>
-                <div className="grid grid-cols-5 gap-1.5 flex-1 max-w-md">
-                  {vowels.map((letter) => {
-                    const isUsed = usedLetters.has(letter);
-                    const isHit = revealedLetters.includes(letter);
-                    const canClick =
-                      !isUsed &&
-                      showStep !== 'SPINNING' &&
-                      showStep !== 'ROUND_SOLVED';
-
-                    return (
-                      <button
-                        key={letter}
-                        type="button"
-                        disabled={!canClick}
-                        onClick={() => handleTeacherPickLetter(letter)}
-                        className={`h-10 rounded-lg font-display font-bold text-base transition-all ${
-                          isUsed
-                            ? isHit
-                              ? 'bg-emerald-950/70 text-emerald-400/70 border border-emerald-700/40 line-through cursor-not-allowed'
-                              : 'bg-slate-950 text-slate-600 border border-slate-800 line-through cursor-not-allowed'
-                            : canClick
-                            ? 'bg-amber-300 hover:bg-amber-200 active:scale-95 text-slate-950 cursor-pointer shadow-xs'
-                            : 'bg-slate-800/80 text-slate-500 border border-slate-800 cursor-not-allowed'
-                        }`}
-                      >
-                        {letter}
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-            </div>
-          </div>
-        </section>
+          {loadNotice.type === 'ok' ? (
+            <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-400" />
+          ) : (
+            <AlertCircle className="h-4 w-4 shrink-0 text-rose-400" />
+          )}
+          <span>{loadNotice.text}</span>
+        </div>
       )}
     </div>
   );

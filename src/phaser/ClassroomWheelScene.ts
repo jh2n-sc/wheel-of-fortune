@@ -1,11 +1,18 @@
 import Phaser from 'phaser';
-import { MASCOT_OWL_URL, STAGE_THEMES } from '../data/presets';
+import { ALPHABET, MASCOT_OWL_URL, STAGE_THEMES, VOWELS } from '../data/presets';
 import { PuzzleItem, StageThemeId, TeamConfig, WheelWedgeConfig } from '../types/gamePack';
 import { soundEngine } from '../utils/sound';
 
 export interface StageTeamState extends TeamConfig {
   score: number;
 }
+
+export type StageViewMode =
+  | 'WHEEL_ACTIVE'
+  | 'SWINGING_TO_LETTERS'
+  | 'LETTERS_ACTIVE'
+  | 'SWINGING_TO_WHEEL'
+  | 'ROUND_SOLVED';
 
 export interface StageStatePayload {
   packTitle: string;
@@ -21,12 +28,24 @@ export interface StageStatePayload {
   canSpin: boolean;
   roundSolved: boolean;
   solvedByTeamName?: string;
+  usedLetters?: string[];
+  freeVowels?: boolean;
+  vowelCost?: number;
+  requireSpin?: boolean;
+  canPickConsonant?: boolean;
+  canPickVowel?: boolean;
+  canToggleStageView?: boolean;
 }
 
 export interface SceneCallbacks {
   onSpinComplete: (wedge: WheelWedgeConfig) => void;
   onWheelHubClick: () => void;
   onReady?: () => void;
+  onLetterClick?: (letter: string) => void;
+  onTeamPodiumClick?: (teamIndex: number) => void;
+  onNextRoundClick?: () => void;
+  onToggleStageViewClick?: () => void;
+  onStageViewModeChange?: (mode: StageViewMode) => void;
 }
 
 interface TileEntry {
@@ -42,6 +61,27 @@ interface TileEntry {
   h: number;
 }
 
+interface LetterTileEntry {
+  letter: string;
+  container: Phaser.GameObjects.Container;
+  bg: Phaser.GameObjects.Graphics;
+  text: Phaser.GameObjects.Text;
+  clickable: boolean;
+  hitArea?: Phaser.GameObjects.Rectangle;
+}
+
+// Dynamic action stage geometry (lower-center slot shared by wheel & letter board)
+const STAGE_CX = 640;
+const STAGE_CY = 448;
+const WHEEL_OFF_X = STAGE_CX - 680;
+const WHEEL_OFF_Y = STAGE_CY + 140;
+const WHEEL_OFF_ANGLE = -38;
+const WHEEL_OFF_SCALE = 0.86;
+const BOARD_OFF_X = STAGE_CX + 680;
+const BOARD_OFF_Y = STAGE_CY + 140;
+const BOARD_OFF_ANGLE = 32;
+const BOARD_OFF_SCALE = 0.88;
+
 function hexToNum(hex: string): number {
   const clean = hex.replace('#', '');
   const parsed = parseInt(clean, 16);
@@ -52,8 +92,8 @@ function wrapPhraseForKidsBoard(phrase: string): string[] {
   const words = phrase.toUpperCase().trim().split(/\s+/).filter(Boolean);
   if (words.length === 0) return ['HELLO'];
 
-  const totalChars = phrase.length;
-  const maxCharsPerLine = totalChars <= 14 ? 10 : totalChars <= 26 ? 12 : 14;
+  const totalChars = phrase.trim().length;
+  const maxCharsPerLine = totalChars <= 20 ? 14 : totalChars <= 40 ? 16 : 18;
   const lines: string[] = [];
   let current = '';
 
@@ -68,7 +108,7 @@ function wrapPhraseForKidsBoard(phrase: string): string[] {
   }
   if (current) lines.push(current);
 
-  return lines.slice(0, 4);
+  return lines.slice(0, 3);
 }
 
 export class ClassroomWheelScene extends Phaser.Scene {
@@ -96,6 +136,18 @@ export class ClassroomWheelScene extends Phaser.Scene {
   private pointerContainer?: Phaser.GameObjects.Container;
   private hubButton?: Phaser.GameObjects.Container;
   private hubPulseTween?: Phaser.Tweens.Tween;
+  private lettersCueContainer?: Phaser.GameObjects.Container;
+  private lettersCueHit?: Phaser.GameObjects.Rectangle;
+
+  // Interactive A-Z letter board
+  private letterBoardContainer?: Phaser.GameObjects.Container;
+  private letterTiles: LetterTileEntry[] = [];
+  private letterWheelButtonHit?: Phaser.GameObjects.Rectangle;
+  private currentLetterBoardKey = '';
+
+  // Stage view state machine & swing choreography
+  private stageViewMode: StageViewMode = 'WHEEL_ACTIVE';
+  private swingTimer?: Phaser.Time.TimerEvent;
 
   // Wheel physics
   private wheelRotationDeg = 15;
@@ -138,11 +190,12 @@ export class ClassroomWheelScene extends Phaser.Scene {
     this.setupTopHeader();
     this.setupMascotHost();
     this.setupWheelSkeleton();
+    this.setupLetterBoardSkeleton();
 
     this.boardContainer = this.add.container(0, 0).setDepth(10);
     this.podiumsContainer = this.add.container(0, 0).setDepth(12);
-    this.bannerContainer = this.add.container(640, 290).setDepth(28).setAlpha(0);
-    this.victoryContainer = this.add.container(640, 320).setDepth(35).setAlpha(0);
+    this.bannerContainer = this.add.container(STAGE_CX, STAGE_CY).setDepth(28).setAlpha(0);
+    this.victoryContainer = this.add.container(STAGE_CX, 380).setDepth(36).setAlpha(0);
 
     // Chasing carnival/TV marquee bulbs timer
     this.time.addEvent({
@@ -208,8 +261,9 @@ export class ClassroomWheelScene extends Phaser.Scene {
       const landedIndex = Math.floor(finalNorm / sliceDeg) % this.currentWedges.length;
       const landed = this.currentWedges[landedIndex];
 
-      this.burstStarsAt(268, 160, 18);
+      this.burstStarsAt(STAGE_CX, 326, 18);
       this.callbacks.onSpinComplete(landed);
+      this.syncStageCues();
     }
   }
 
@@ -231,6 +285,7 @@ export class ClassroomWheelScene extends Phaser.Scene {
 
   public triggerSpin() {
     if (!this.isSceneReady || this.isSpinning || this.currentWedges.length === 0) return;
+    if (this.stageViewMode !== 'WHEEL_ACTIVE' || this.state?.roundSolved) return;
     this.isSpinning = true;
     this.wheelVelocity = 17 + Math.random() * 10;
     const sliceDeg = 360 / this.currentWedges.length;
@@ -247,6 +302,287 @@ export class ClassroomWheelScene extends Phaser.Scene {
         ease: 'Back.easeOut',
       });
     }
+    this.syncStageCues();
+  }
+
+  public getStageViewMode(): StageViewMode {
+    return this.stageViewMode;
+  }
+
+  public isTransitioning(): boolean {
+    return (
+      this.stageViewMode === 'SWINGING_TO_LETTERS' ||
+      this.stageViewMode === 'SWINGING_TO_WHEEL'
+    );
+  }
+
+  public swingToLetters() {
+    if (!this.isSceneReady || !this.wheelRoot || !this.letterBoardContainer) return;
+    if (
+      this.isSpinning ||
+      this.stageViewMode === 'LETTERS_ACTIVE' ||
+      this.stageViewMode === 'SWINGING_TO_LETTERS' ||
+      this.stageViewMode === 'ROUND_SOLVED'
+    ) {
+      return;
+    }
+
+    const wheel = this.wheelRoot;
+    const board = this.letterBoardContainer;
+
+    this.cancelSwingTimer();
+    this.tweens.killTweensOf([wheel, board]);
+    this.setStageViewMode('SWINGING_TO_LETTERS');
+    soundEngine.playSwingWhoosh('to-letters');
+
+    if (this.prefersReducedMotion()) {
+      this.tweens.add({
+        targets: wheel,
+        alpha: 0,
+        duration: 120,
+        onComplete: () => wheel.setVisible(false),
+      });
+      board
+        .setPosition(STAGE_CX, STAGE_CY)
+        .setAngle(0)
+        .setScale(1)
+        .setAlpha(0)
+        .setVisible(true);
+      this.tweens.add({
+        targets: board,
+        alpha: 1,
+        duration: 120,
+        onComplete: () => this.setStageViewMode('LETTERS_ACTIVE'),
+      });
+      return;
+    }
+
+    // Wheel swings out to the lower-left with a pendulum tilt
+    this.tweens.add({
+      targets: wheel,
+      x: WHEEL_OFF_X,
+      y: WHEEL_OFF_Y,
+      angle: WHEEL_OFF_ANGLE,
+      scale: WHEEL_OFF_SCALE,
+      alpha: 0,
+      duration: 480,
+      ease: 'Back.easeIn',
+      onComplete: () => wheel.setVisible(false),
+    });
+
+    // Letter board springs in from the lower-right, overlapping the wheel exit
+    board
+      .setPosition(BOARD_OFF_X, BOARD_OFF_Y)
+      .setAngle(BOARD_OFF_ANGLE)
+      .setScale(BOARD_OFF_SCALE)
+      .setAlpha(0)
+      .setVisible(true);
+    this.swingTimer = this.time.delayedCall(140, () => {
+      this.tweens.add({
+        targets: board,
+        x: STAGE_CX,
+        y: STAGE_CY,
+        angle: 0,
+        scale: 1,
+        alpha: 1,
+        duration: 520,
+        ease: 'Back.easeOut',
+        onComplete: () => this.setStageViewMode('LETTERS_ACTIVE'),
+      });
+    });
+  }
+
+  public swingToWheel(immediate = false) {
+    if (!this.isSceneReady || !this.wheelRoot || !this.letterBoardContainer) return;
+
+    const wheel = this.wheelRoot;
+    const board = this.letterBoardContainer;
+
+    if (immediate) {
+      this.cancelSwingTimer();
+      this.tweens.killTweensOf([wheel, board]);
+      board
+        .setPosition(BOARD_OFF_X, BOARD_OFF_Y)
+        .setAngle(BOARD_OFF_ANGLE)
+        .setScale(BOARD_OFF_SCALE)
+        .setAlpha(0)
+        .setVisible(false);
+      wheel.setPosition(STAGE_CX, STAGE_CY).setAngle(0).setScale(1).setAlpha(1).setVisible(true);
+      this.setStageViewMode(this.state?.roundSolved ? 'ROUND_SOLVED' : 'WHEEL_ACTIVE');
+      this.syncStageCues();
+      return;
+    }
+
+    if (
+      this.stageViewMode === 'WHEEL_ACTIVE' ||
+      this.stageViewMode === 'SWINGING_TO_WHEEL' ||
+      this.stageViewMode === 'ROUND_SOLVED' ||
+      this.isSpinning
+    ) {
+      return;
+    }
+
+    this.cancelSwingTimer();
+    this.tweens.killTweensOf([wheel, board]);
+    this.setStageViewMode('SWINGING_TO_WHEEL');
+    soundEngine.playSwingWhoosh('to-wheel');
+
+    if (this.prefersReducedMotion()) {
+      this.tweens.add({
+        targets: board,
+        alpha: 0,
+        duration: 120,
+        onComplete: () => board.setVisible(false),
+      });
+      wheel.setPosition(STAGE_CX, STAGE_CY).setAngle(0).setScale(1).setAlpha(0).setVisible(true);
+      this.tweens.add({
+        targets: wheel,
+        alpha: 1,
+        duration: 120,
+        onComplete: () => this.setStageViewMode('WHEEL_ACTIVE'),
+      });
+      return;
+    }
+
+    // Letter board swings out to the lower-right
+    this.tweens.add({
+      targets: board,
+      x: BOARD_OFF_X,
+      y: BOARD_OFF_Y,
+      angle: BOARD_OFF_ANGLE,
+      scale: BOARD_OFF_SCALE,
+      alpha: 0,
+      duration: 420,
+      ease: 'Back.easeIn',
+      onComplete: () => board.setVisible(false),
+    });
+
+    // Wheel swings back in from the lower-left
+    wheel
+      .setPosition(WHEEL_OFF_X, WHEEL_OFF_Y)
+      .setAngle(WHEEL_OFF_ANGLE)
+      .setScale(WHEEL_OFF_SCALE)
+      .setAlpha(0)
+      .setVisible(true);
+    this.swingTimer = this.time.delayedCall(130, () => {
+      this.tweens.add({
+        targets: wheel,
+        x: STAGE_CX,
+        y: STAGE_CY,
+        angle: 0,
+        scale: 1,
+        alpha: 1,
+        duration: 480,
+        ease: 'Back.easeOut',
+        onComplete: () => this.setStageViewMode('WHEEL_ACTIVE'),
+      });
+    });
+  }
+
+  private setStageViewMode(mode: StageViewMode) {
+    if (this.stageViewMode === mode) return;
+    this.stageViewMode = mode;
+    this.callbacks.onStageViewModeChange?.(mode);
+    this.syncStageCues();
+  }
+
+  private cancelSwingTimer() {
+    if (this.swingTimer) {
+      this.swingTimer.remove(false);
+      this.swingTimer = undefined;
+    }
+  }
+
+  private prefersReducedMotion(): boolean {
+    return (
+      typeof window !== 'undefined' &&
+      Boolean(window.matchMedia?.('(prefers-reduced-motion: reduce)').matches)
+    );
+  }
+
+  private isLetterBoardInteractive(): boolean {
+    return (
+      this.stageViewMode === 'LETTERS_ACTIVE' && !this.isSpinning && !this.state?.roundSolved
+    );
+  }
+
+  private isLetterTileClickable(entry: LetterTileEntry): boolean {
+    return entry.clickable && this.isLetterBoardInteractive();
+  }
+
+  private setHitEnabled(obj: Phaser.GameObjects.GameObject | undefined, enabled: boolean) {
+    if (!obj) return;
+    if (enabled) {
+      if (obj.input) {
+        obj.input.enabled = true;
+      } else {
+        obj.setInteractive({ useHandCursor: true });
+      }
+    } else if (obj.input) {
+      obj.input.enabled = false;
+    }
+  }
+
+  private syncStageCues() {
+    const state = this.state;
+    const solved = Boolean(state?.roundSolved);
+    const wheelActive = this.stageViewMode === 'WHEEL_ACTIVE';
+
+    // SPIN hub pulse only while the wheel is active and spinnable
+    if (this.hubPulseTween) {
+      if (state && state.canSpin && wheelActive && !this.isSpinning && !solved) {
+        if (!this.hubPulseTween.isPlaying()) this.hubPulseTween.resume();
+      } else {
+        this.hubPulseTween.pause();
+        this.hubButton?.setScale(1);
+      }
+    }
+
+    // "LETTERS" cue pill tucked beside the wheel
+    const showCue = (state?.canToggleStageView ?? true) && !this.isSpinning && !solved;
+    this.lettersCueContainer?.setVisible(showCue);
+    this.setHitEnabled(this.lettersCueHit, showCue && wheelActive);
+
+    // Letter tiles + wheel button are interactive only while letters are active
+    const lettersInteractive = this.isLetterBoardInteractive();
+    this.letterTiles.forEach((entry) => {
+      this.setHitEnabled(entry.hitArea, lettersInteractive && entry.clickable);
+    });
+    this.setHitEnabled(this.letterWheelButtonHit, lettersInteractive);
+  }
+
+  private settleForRoundSolved() {
+    this.cancelSwingTimer();
+    const wheel = this.wheelRoot;
+    const board = this.letterBoardContainer;
+    if (!wheel || !board) {
+      this.setStageViewMode('ROUND_SOLVED');
+      return;
+    }
+    this.tweens.killTweensOf([wheel, board]);
+
+    const boardWasActive =
+      this.stageViewMode === 'LETTERS_ACTIVE' ||
+      this.stageViewMode === 'SWINGING_TO_LETTERS';
+
+    if (boardWasActive) {
+      wheel
+        .setPosition(WHEEL_OFF_X, WHEEL_OFF_Y)
+        .setAngle(WHEEL_OFF_ANGLE)
+        .setScale(WHEEL_OFF_SCALE)
+        .setAlpha(0)
+        .setVisible(false);
+      board.setPosition(STAGE_CX, STAGE_CY).setAngle(0).setScale(1).setAlpha(1).setVisible(true);
+    } else {
+      board
+        .setPosition(BOARD_OFF_X, BOARD_OFF_Y)
+        .setAngle(BOARD_OFF_ANGLE)
+        .setScale(BOARD_OFF_SCALE)
+        .setAlpha(0)
+        .setVisible(false);
+      wheel.setPosition(STAGE_CX, STAGE_CY).setAngle(0).setScale(1).setAlpha(1).setVisible(true);
+    }
+    this.setStageViewMode('ROUND_SOLVED');
   }
 
   public showCalloutBanner(
@@ -323,7 +659,7 @@ export class ClassroomWheelScene extends Phaser.Scene {
     if (!this.mascotContainer) return;
     this.tweens.add({
       targets: this.mascotContainer,
-      y: big ? 68 : 82,
+      y: big ? 60 : 72,
       scale: big ? 1.18 : 1.1,
       angle: big ? 10 : 6,
       duration: 180,
@@ -336,7 +672,7 @@ export class ClassroomWheelScene extends Phaser.Scene {
         }
       },
     });
-    this.burstStarsAt(1192, 92, big ? 22 : 10);
+    this.burstStarsAt(1192, 84, big ? 22 : 10);
   }
 
   public sympathizeMascot() {
@@ -403,16 +739,16 @@ export class ClassroomWheelScene extends Phaser.Scene {
       this.rebuildAmbientParticles(next.theme);
     }
 
-    // 2. Top header text
+    // 2. Top marquee header (y: 10..52, top-left corner kept clear for Host Menu)
     if (this.headerText && this.headerBg) {
       this.headerText.setText(
         `${next.packTitle}   •   Round ${next.roundNumber} of ${next.totalRounds}`
       );
       this.headerBg.clear();
       this.headerBg.fillStyle(themeMeta.boardBgHex, 0.92);
-      this.headerBg.fillRoundedRect(260, 12, 760, 44, 22);
+      this.headerBg.fillRoundedRect(260, 10, 760, 42, 21);
       this.headerBg.lineStyle(3, themeMeta.boardFrameHex, 1);
-      this.headerBg.strokeRoundedRect(260, 12, 760, 44, 22);
+      this.headerBg.strokeRoundedRect(260, 10, 760, 42, 21);
     }
 
     // 3. Wheel wedges
@@ -424,19 +760,10 @@ export class ClassroomWheelScene extends Phaser.Scene {
       this.rebuildWheelSlices(next.wedges);
     }
 
-    // Hub pulse when ready to spin
-    if (this.hubPulseTween) {
-      if (next.canSpin && !this.isSpinning && !next.roundSolved) {
-        if (!this.hubPulseTween.isPlaying()) this.hubPulseTween.resume();
-      } else {
-        this.hubPulseTween.pause();
-        this.hubButton?.setScale(1);
-      }
-    }
-
     // 4. Puzzle Board
     const puzzleKey = `${next.roundNumber}-${next.puzzle.id}-${next.puzzle.phrase}-${next.puzzle.category}`;
-    if (puzzleKey !== this.currentPuzzleKey || (prev && prev.theme !== next.theme)) {
+    const puzzleChanged = puzzleKey !== this.currentPuzzleKey;
+    if (puzzleChanged || (prev && prev.theme !== next.theme)) {
       this.currentPuzzleKey = puzzleKey;
       this.rebuildPuzzleBoard(next);
     } else {
@@ -444,10 +771,37 @@ export class ClassroomWheelScene extends Phaser.Scene {
       this.syncClueVisibility(next);
     }
 
-    // 5. Team Podiums
+    // 5. Interactive letter board (re-syncs on any letter/rules/theme change)
+    const letterBoardKey = JSON.stringify([
+      next.theme,
+      puzzleKey,
+      next.usedLetters ?? next.revealedLetters,
+      next.revealedLetters,
+      next.canPickConsonant ?? true,
+      next.canPickVowel ?? true,
+      next.freeVowels ?? true,
+      next.vowelCost ?? 0,
+    ]);
+    if (letterBoardKey !== this.currentLetterBoardKey || forceRebuild) {
+      this.currentLetterBoardKey = letterBoardKey;
+      this.rebuildLetterBoard(next);
+    }
+
+    // 6. Team Podiums
     this.rebuildTeamPodiums(next);
 
-    // 6. Victory banner state
+    // 7. Stage view transitions: solve freezes the stage, new rounds reset to the wheel
+    if (prev) {
+      const solvedNow = next.roundSolved && !prev.roundSolved;
+      const unsolvedNow = !next.roundSolved && prev.roundSolved;
+      if (solvedNow) {
+        this.settleForRoundSolved();
+      } else if (unsolvedNow || puzzleChanged) {
+        this.swingToWheel(true);
+      }
+    }
+
+    // 8. Victory banner state
     if (next.roundSolved) {
       if (!prev?.roundSolved) {
         this.showVictoryOverlay(next);
@@ -455,6 +809,9 @@ export class ClassroomWheelScene extends Phaser.Scene {
     } else if (this.victoryContainer) {
       this.victoryContainer.setAlpha(0).removeAll(true);
     }
+
+    // 9. Refresh interactive cues (hub pulse, toggle pills, tile input)
+    this.syncStageCues();
   }
 
   private createParticleTextures() {
@@ -560,9 +917,9 @@ export class ClassroomWheelScene extends Phaser.Scene {
   private setupTopHeader() {
     this.headerBg = this.add.graphics().setDepth(10);
     this.headerText = this.add
-      .text(640, 34, 'Classroom Wheel Show', {
+      .text(640, 31, 'Classroom Wheel Show', {
         fontFamily: 'Fredoka, system-ui, sans-serif',
-        fontSize: '23px',
+        fontSize: '22px',
         fontStyle: 'bold',
         color: '#FFFFFF',
       })
@@ -572,19 +929,36 @@ export class ClassroomWheelScene extends Phaser.Scene {
 
   private setupMascotHost() {
     const cx = 1192;
-    const cy = 94;
+    const cy = 84;
     this.mascotContainer = this.add.container(cx, cy).setDepth(16);
 
     const shadow = this.add.circle(3, 5, 50, 0x0f172a, 0.35);
     const goldRing = this.add.circle(0, 0, 50, 0xfacc15, 1);
     const innerRing = this.add.circle(0, 0, 44, 0x0f172a, 1);
 
-    const owl = this.add.image(0, 0, 'mascot_owl').setDisplaySize(94, 94);
-    const maskShape = this.make.graphics({ x: 0, y: 0 }, false);
-    maskShape.fillStyle(0xffffff);
-    maskShape.fillCircle(cx, cy, 43);
-    const mask = maskShape.createGeometryMask();
-    owl.setMask(mask);
+    const size = 94;
+    if (!this.textures.exists('mascot_owl_circle') && this.textures.exists('mascot_owl')) {
+      const srcImg = this.textures
+        .get('mascot_owl')
+        .getSourceImage() as HTMLImageElement | HTMLCanvasElement | null;
+      const canvasTex = this.textures.createCanvas('mascot_owl_circle', size, size);
+      if (canvasTex && srcImg) {
+        const ctx = canvasTex.getContext();
+        ctx.save();
+        ctx.beginPath();
+        ctx.arc(size / 2, size / 2, 43, 0, Math.PI * 2);
+        ctx.closePath();
+        ctx.clip();
+        ctx.drawImage(srcImg, 0, 0, size, size);
+        ctx.restore();
+        canvasTex.refresh();
+      }
+    }
+
+    const owlKey = this.textures.exists('mascot_owl_circle')
+      ? 'mascot_owl_circle'
+      : 'mascot_owl';
+    const owl = this.add.image(0, 0, owlKey).setDisplaySize(size, size);
 
     this.mascotContainer.add([shadow, goldRing, innerRing, owl]);
 
@@ -601,29 +975,27 @@ export class ClassroomWheelScene extends Phaser.Scene {
   }
 
   private setupWheelSkeleton() {
-    const cx = 268;
-    const cy = 362;
-    this.wheelRoot = this.add.container(cx, cy).setDepth(10);
+    this.wheelRoot = this.add.container(STAGE_CX, STAGE_CY).setDepth(10);
 
     // Soft drop shadow behind wheel
-    const shadow = this.add.circle(6, 10, 212, 0x0f172a, 0.36);
+    const shadow = this.add.circle(5, 8, 134, 0x0f172a, 0.36);
 
-    // Outer wooden/golden TV rim
+    // Outer wooden/golden TV rim (radius 128 -> spans y: 320..576)
     const rim = this.add.graphics();
     rim.fillStyle(0x1e293b, 1);
-    rim.fillCircle(0, 0, 212);
-    rim.lineStyle(8, 0xfacc15, 1);
-    rim.strokeCircle(0, 0, 208);
+    rim.fillCircle(0, 0, 128);
+    rim.lineStyle(7, 0xfacc15, 1);
+    rim.strokeCircle(0, 0, 124);
 
     this.wheelRoot.add([shadow, rim]);
 
-    // 24 marquee lightbulbs around rim
+    // 24 chasing marquee lightbulbs around rim
     this.wheelBulbs = [];
     for (let i = 0; i < 24; i++) {
       const a = (i / 24) * Math.PI * 2;
-      const bx = Math.cos(a) * 204;
-      const by = Math.sin(a) * 204;
-      const bulb = this.add.circle(bx, by, 5.5, 0xfef08a, 1);
+      const bx = Math.cos(a) * 122;
+      const by = Math.sin(a) * 122;
+      const bulb = this.add.circle(bx, by, 4.5, 0xfef08a, 1);
       this.wheelBulbs.push(bulb);
       this.wheelRoot.add(bulb);
     }
@@ -632,29 +1004,32 @@ export class ClassroomWheelScene extends Phaser.Scene {
     this.wheelRotor = this.add.container(0, 0);
     this.wheelRoot.add(this.wheelRotor);
 
-    // Center interactive SPIN button hub
+    // Center interactive SPIN button hub (radius 34)
     this.hubButton = this.add.container(0, 0);
     const hubBg = this.add.graphics();
     hubBg.fillStyle(0x0f172a, 0.35);
-    hubBg.fillCircle(2, 4, 48);
+    hubBg.fillCircle(2, 3, 36);
     hubBg.fillStyle(0xfacc15, 1);
-    hubBg.fillCircle(0, 0, 46);
-    hubBg.lineStyle(5, 0xffffff, 1);
-    hubBg.strokeCircle(0, 0, 46);
+    hubBg.fillCircle(0, 0, 34);
+    hubBg.lineStyle(4, 0xffffff, 1);
+    hubBg.strokeCircle(0, 0, 34);
 
     const hubText = this.add
       .text(0, 0, 'SPIN!', {
         fontFamily: 'Fredoka, system-ui, sans-serif',
-        fontSize: '26px',
+        fontSize: '19px',
         fontStyle: 'bold',
         color: '#0F172A',
       })
       .setOrigin(0.5);
 
     const hitCircle = this.add
-      .circle(0, 0, 48, 0xffffff, 0.001)
+      .circle(0, 0, 36, 0xffffff, 0.001)
       .setInteractive({ useHandCursor: true });
     hitCircle.on('pointerdown', () => {
+      if (this.stageViewMode !== 'WHEEL_ACTIVE' || this.isSpinning || this.state?.roundSolved) {
+        return;
+      }
       this.callbacks.onWheelHubClick();
     });
 
@@ -669,26 +1044,88 @@ export class ClassroomWheelScene extends Phaser.Scene {
       repeat: -1,
       ease: 'Sine.easeInOut',
     });
+    this.hubPulseTween.pause();
 
-    // Top golden clapper arrow
-    this.pointerContainer = this.add.container(cx, cy - 208).setDepth(18);
+    // Golden clapper arrow mounted INSIDE wheelRoot so it swings off-stage with the wheel
+    this.pointerContainer = this.add.container(0, -124);
     const pointerG = this.add.graphics();
     pointerG.fillStyle(0x0f172a, 0.35);
-    pointerG.fillTriangle(-18, -6, 18, -6, 2, 42);
+    pointerG.fillTriangle(-13, -4, 13, -4, 2, 30);
     pointerG.fillStyle(0xf59e0b, 1);
-    pointerG.fillTriangle(-20, -10, 20, -10, 0, 38);
-    pointerG.lineStyle(4, 0xffffff, 1);
-    pointerG.strokeTriangle(-20, -10, 20, -10, 0, 38);
+    pointerG.fillTriangle(-15, -9, 15, -9, 0, 27);
+    pointerG.lineStyle(3, 0xffffff, 1);
+    pointerG.strokeTriangle(-15, -9, 15, -9, 0, 27);
     pointerG.fillStyle(0x1e293b, 1);
-    pointerG.fillCircle(0, -4, 6);
+    pointerG.fillCircle(0, -3, 5);
     this.pointerContainer.add(pointerG);
+    this.wheelRoot.add(this.pointerContainer);
+
+    // Cheerful in-canvas "LETTERS" cue pill tucked beside the wheel (swings with it)
+    this.lettersCueContainer = this.add.container(210, 88);
+    const cueBg = this.add.graphics();
+    cueBg.fillStyle(0x0f172a, 0.35);
+    cueBg.fillRoundedRect(-69, -16, 144, 40, 20);
+    cueBg.fillStyle(0xffffff, 1);
+    cueBg.fillRoundedRect(-72, -20, 144, 40, 20);
+    cueBg.lineStyle(3, 0xfacc15, 1);
+    cueBg.strokeRoundedRect(-72, -20, 144, 40, 20);
+    const cueText = this.add
+      .text(0, 0, 'LETTERS ⇥', {
+        fontFamily: 'Fredoka, system-ui, sans-serif',
+        fontSize: '19px',
+        fontStyle: 'bold',
+        color: '#0F172A',
+      })
+      .setOrigin(0.5);
+    this.lettersCueHit = this.add.rectangle(0, 0, 144, 40, 0xffffff, 0.001);
+    this.lettersCueHit.on('pointerover', () => {
+      if (!this.lettersCueContainer) return;
+      this.tweens.add({
+        targets: this.lettersCueContainer,
+        scale: 1.06,
+        duration: 120,
+        ease: 'Back.easeOut',
+      });
+    });
+    this.lettersCueHit.on('pointerout', () => {
+      if (!this.lettersCueContainer) return;
+      this.tweens.add({
+        targets: this.lettersCueContainer,
+        scale: 1,
+        duration: 140,
+        ease: 'Quad.easeOut',
+      });
+    });
+    this.lettersCueHit.on('pointerdown', () => {
+      if (this.stageViewMode !== 'WHEEL_ACTIVE' || this.isSpinning || this.state?.roundSolved) {
+        return;
+      }
+      if (this.callbacks.onToggleStageViewClick) {
+        this.callbacks.onToggleStageViewClick();
+      } else {
+        this.swingToLetters();
+      }
+    });
+    this.lettersCueContainer.add([cueBg, cueText, this.lettersCueHit]);
+    this.wheelRoot.add(this.lettersCueContainer);
+  }
+
+  private setupLetterBoardSkeleton() {
+    // Starts off-stage and hidden so only the roulette wheel is on stage initially
+    this.letterBoardContainer = this.add
+      .container(BOARD_OFF_X, BOARD_OFF_Y)
+      .setDepth(11)
+      .setAngle(BOARD_OFF_ANGLE)
+      .setScale(BOARD_OFF_SCALE)
+      .setAlpha(0)
+      .setVisible(false);
   }
 
   private rebuildWheelSlices(wedges: WheelWedgeConfig[]) {
     if (!this.wheelRotor) return;
     this.wheelRotor.removeAll(true);
 
-    const radius = 192;
+    const radius = 114;
     const count = wedges.length;
     const sliceDeg = 360 / count;
     const g = this.add.graphics();
@@ -718,9 +1155,9 @@ export class ClassroomWheelScene extends Phaser.Scene {
       const px = Math.cos(pegRad) * (radius - 4);
       const py = Math.sin(pegRad) * (radius - 4);
       g.fillStyle(0xffffff, 1);
-      g.fillCircle(px, py, 5);
+      g.fillCircle(px, py, 4);
       g.lineStyle(2, 0x0f172a, 0.9);
-      g.strokeCircle(px, py, 5);
+      g.strokeCircle(px, py, 4);
     }
 
     this.wheelRotor.add(g);
@@ -730,11 +1167,11 @@ export class ClassroomWheelScene extends Phaser.Scene {
       const wedge = wedges[i];
       const midDeg = i * sliceDeg + sliceDeg / 2 - 90;
       const midRad = Phaser.Math.DegToRad(midDeg);
-      const labelRadius = 124;
+      const labelRadius = 72;
       const lx = Math.cos(midRad) * labelRadius;
       const ly = Math.sin(midRad) * labelRadius;
 
-      const fontSize = wedge.label.length > 7 ? '15px' : wedge.label.length > 4 ? '19px' : '24px';
+      const fontSize = wedge.label.length > 7 ? '11px' : wedge.label.length > 4 ? '13px' : '17px';
       const txt = this.add
         .text(lx, ly, wedge.label, {
           fontFamily: 'Fredoka, system-ui, sans-serif',
@@ -742,7 +1179,7 @@ export class ClassroomWheelScene extends Phaser.Scene {
           fontStyle: 'bold',
           color: wedge.textColor,
           stroke: wedge.textColor === '#FFFFFF' ? '#0F172A' : '#FFFFFF',
-          strokeThickness: 3,
+          strokeThickness: 2,
         })
         .setOrigin(0.5)
         .setRotation(midRad);
@@ -759,12 +1196,12 @@ export class ClassroomWheelScene extends Phaser.Scene {
     this.tiles = [];
 
     const meta = STAGE_THEMES[state.theme];
-    const bx = 515;
-    const by = 82;
-    const bw = 720;
-    const bh = 468;
+    const bx = 118;
+    const by = 62;
+    const bw = 1010;
+    const bh = 240;
 
-    // Outer Board Frame
+    // Outer Board Frame (wide centered plaque x: 118..1128, y: 62..302)
     const frame = this.add.graphics();
     frame.fillStyle(0x0f172a, 0.35);
     frame.fillRoundedRect(bx + 6, by + 8, bw, bh, 26);
@@ -774,17 +1211,18 @@ export class ClassroomWheelScene extends Phaser.Scene {
     frame.strokeRoundedRect(bx, by, bw, bh, 26);
     this.boardContainer.add(frame);
 
-    // Category Plaque at top of board
+    // Category Plaque at top of board (y: 70..104)
+    const catW = Math.min(640, bw - 340);
     const catBg = this.add.graphics();
     catBg.fillStyle(meta.bannerBgHex, 1);
-    catBg.fillRoundedRect(bx + 150, by + 16, bw - 300, 44, 16);
+    catBg.fillRoundedRect(bx + (bw - catW) / 2, by + 8, catW, 34, 14);
     catBg.lineStyle(3, 0xffffff, 0.9);
-    catBg.strokeRoundedRect(bx + 150, by + 16, bw - 300, 44, 16);
+    catBg.strokeRoundedRect(bx + (bw - catW) / 2, by + 8, catW, 34, 14);
 
     const catText = this.add
-      .text(bx + bw / 2, by + 38, state.puzzle.category.toUpperCase(), {
+      .text(bx + bw / 2, by + 25, state.puzzle.category.toUpperCase(), {
         fontFamily: 'Fredoka, system-ui, sans-serif',
-        fontSize: '23px',
+        fontSize: '21px',
         fontStyle: 'bold',
         color: '#FFFFFF',
       })
@@ -792,23 +1230,23 @@ export class ClassroomWheelScene extends Phaser.Scene {
 
     this.boardContainer.add([catBg, catText]);
 
-    // Build centered word-wrapped tile rows
+    // Build centered word-wrapped tile rows (tiles live in y: 110..248)
     const lines = wrapPhraseForKidsBoard(state.puzzle.phrase);
     const maxCols = Math.max(6, ...lines.map((l) => l.length));
 
     const availW = bw - 56;
-    const availH = 290;
+    const availH = 138;
     const gap = 8;
-    const tileW = Math.min(68, Math.floor((availW - gap * (maxCols - 1)) / maxCols));
+    const tileW = Math.min(84, Math.floor((availW - gap * (maxCols - 1)) / maxCols));
     const tileH = Math.min(
-      84,
+      78,
       Math.floor((availH - gap * (lines.length - 1)) / lines.length),
-      Math.round(tileW * 1.24)
+      Math.round(tileW * 1.15)
     );
-    const fontSize = Math.max(24, Math.min(46, Math.round(tileH * 0.62)));
+    const fontSize = Math.max(22, Math.min(44, Math.round(tileH * 0.6)));
 
     const totalGridH = lines.length * tileH + (lines.length - 1) * gap;
-    const gridStartY = by + 74 + Math.floor((availH - totalGridH) / 2);
+    const gridStartY = by + 48 + Math.floor((availH - totalGridH) / 2);
     const revealedSet = new Set(state.revealedLetters);
 
     lines.forEach((line, rowIdx) => {
@@ -862,21 +1300,21 @@ export class ClassroomWheelScene extends Phaser.Scene {
       }
     });
 
-    // Clue box along bottom of puzzle board
+    // Clue bar along the bottom of the puzzle plaque (y: 254..294), hidden when no clue
     this.clueBgObj = this.add.graphics();
     this.clueBgObj.fillStyle(0xfefce8, 0.96);
-    this.clueBgObj.fillRoundedRect(bx + 26, by + bh - 72, bw - 52, 52, 14);
+    this.clueBgObj.fillRoundedRect(bx + 26, by + 192, bw - 52, 40, 12);
     this.clueBgObj.lineStyle(3, 0xf59e0b, 1);
-    this.clueBgObj.strokeRoundedRect(bx + 26, by + bh - 72, bw - 52, 52, 14);
+    this.clueBgObj.strokeRoundedRect(bx + 26, by + 192, bw - 52, 40, 12);
 
     this.clueTextObj = this.add
       .text(
         bx + bw / 2,
-        by + bh - 46,
-        state.puzzle.clue ? `Clue: ${state.puzzle.clue}` : 'Listen to your teacher for a clue!',
+        by + 212,
+        state.puzzle.clue ? `Clue: ${state.puzzle.clue}` : '',
         {
           fontFamily: '"Plus Jakarta Sans", system-ui, sans-serif',
-          fontSize: '18px',
+          fontSize: '17px',
           fontStyle: 'bold',
           color: '#1E293B',
           wordWrap: { width: bw - 82 },
@@ -887,6 +1325,247 @@ export class ClassroomWheelScene extends Phaser.Scene {
 
     this.boardContainer.add([this.clueBgObj, this.clueTextObj]);
     this.syncClueVisibility(state);
+  }
+
+  private rebuildLetterBoard(state: StageStatePayload) {
+    if (!this.letterBoardContainer) return;
+    this.letterBoardContainer.removeAll(true);
+    this.letterTiles = [];
+    this.letterWheelButtonHit = undefined;
+
+    const meta = STAGE_THEMES[state.theme];
+    const W = 960;
+    const H = 244;
+    const hw = W / 2;
+    const hh = H / 2;
+
+    // Themed cartoon game-show plaque
+    const frame = this.add.graphics();
+    frame.fillStyle(0x0f172a, 0.35);
+    frame.fillRoundedRect(-hw + 6, -hh + 8, W, H, 26);
+    frame.fillStyle(meta.boardBgHex, 0.97);
+    frame.fillRoundedRect(-hw, -hh, W, H, 26);
+    frame.lineStyle(6, meta.boardFrameHex, 1);
+    frame.strokeRoundedRect(-hw, -hh, W, H, 26);
+    this.letterBoardContainer.add(frame);
+
+    // Top strip: title (left), vowel price badge (center), wheel button (right)
+    const titleText = this.add
+      .text(-hw + 24, -100, 'PICK A LETTER!', {
+        fontFamily: 'Fredoka, system-ui, sans-serif',
+        fontSize: '25px',
+        fontStyle: 'bold',
+        color: '#FFFFFF',
+        stroke: '#0F172A',
+        strokeThickness: 3,
+      })
+      .setOrigin(0, 0.5);
+    this.letterBoardContainer.add(titleText);
+
+    const freeVowels = state.freeVowels ?? true;
+    const vowelCost = state.vowelCost ?? 0;
+    const badgeLabel = freeVowels ? 'VOWELS FREE' : `VOWELS: ${vowelCost} PTS`;
+    const badgeW = Math.max(190, badgeLabel.length * 11 + 44);
+    const badgeBg = this.add.graphics();
+    badgeBg.fillStyle(0x0f172a, 0.3);
+    badgeBg.fillRoundedRect(-badgeW / 2 + 3, -114, badgeW, 36, 18);
+    badgeBg.fillStyle(0xfacc15, 1);
+    badgeBg.fillRoundedRect(-badgeW / 2, -118, badgeW, 36, 18);
+    badgeBg.lineStyle(3, 0xffffff, 1);
+    badgeBg.strokeRoundedRect(-badgeW / 2, -118, badgeW, 36, 18);
+    const badgeText = this.add
+      .text(0, -100, badgeLabel, {
+        fontFamily: 'Fredoka, system-ui, sans-serif',
+        fontSize: '17px',
+        fontStyle: 'bold',
+        color: '#0F172A',
+      })
+      .setOrigin(0.5);
+    this.letterBoardContainer.add([badgeBg, badgeText]);
+
+    // Compact interactive "← WHEEL" button on the right of the top strip
+    const btnW = 178;
+    const btnH = 38;
+    const btnCx = hw - 24 - btnW / 2;
+    const wheelBtn = this.add.container(btnCx, -100);
+    const btnBg = this.add.graphics();
+    btnBg.fillStyle(0x0f172a, 0.35);
+    btnBg.fillRoundedRect(-btnW / 2 + 3, -btnH / 2 + 4, btnW, btnH, 19);
+    btnBg.fillStyle(0xffffff, 1);
+    btnBg.fillRoundedRect(-btnW / 2, -btnH / 2, btnW, btnH, 19);
+    btnBg.lineStyle(3, 0x38bdf8, 1);
+    btnBg.strokeRoundedRect(-btnW / 2, -btnH / 2, btnW, btnH, 19);
+    const btnText = this.add
+      .text(0, 0, '← WHEEL ⇥', {
+        fontFamily: 'Fredoka, system-ui, sans-serif',
+        fontSize: '18px',
+        fontStyle: 'bold',
+        color: '#0F172A',
+      })
+      .setOrigin(0.5);
+    const btnHit = this.add.rectangle(0, 0, btnW, btnH, 0xffffff, 0.001);
+    btnHit.on('pointerover', () => {
+      if (!this.isLetterBoardInteractive()) return;
+      this.tweens.add({ targets: wheelBtn, scale: 1.06, duration: 120, ease: 'Back.easeOut' });
+    });
+    btnHit.on('pointerout', () => {
+      this.tweens.add({ targets: wheelBtn, scale: 1, duration: 140, ease: 'Quad.easeOut' });
+    });
+    btnHit.on('pointerdown', () => {
+      if (!this.isLetterBoardInteractive()) return;
+      this.tweens.add({
+        targets: wheelBtn,
+        scale: 0.94,
+        duration: 80,
+        yoyo: true,
+        ease: 'Quad.easeOut',
+      });
+      if (this.callbacks.onToggleStageViewClick) {
+        this.callbacks.onToggleStageViewClick();
+      } else {
+        this.swingToWheel();
+      }
+    });
+    wheelBtn.add([btnBg, btnText, btnHit]);
+    this.letterBoardContainer.add(wheelBtn);
+    this.letterWheelButtonHit = btnHit;
+
+    // 26 chunky A-Z tiles in 3 balanced centered rows (9 / 9 / 8)
+    const rows = [ALPHABET.slice(0, 9), ALPHABET.slice(9, 18), ALPHABET.slice(18, 26)];
+    const tileW = 84;
+    const tileH = 52;
+    const gapX = 10;
+    const rowYs = [-40, 22, 84];
+
+    const usedSet = new Set(state.usedLetters ?? state.revealedLetters);
+    const revealedSet = new Set(state.revealedLetters);
+    const canPickConsonant = state.canPickConsonant ?? true;
+    const canPickVowel = state.canPickVowel ?? true;
+
+    rows.forEach((row, rowIdx) => {
+      const rowWidth = row.length * tileW + (row.length - 1) * gapX;
+      const startX = -rowWidth / 2 + tileW / 2;
+      const y = rowYs[rowIdx];
+
+      row.forEach((letter, colIdx) => {
+        const x = startX + colIdx * (tileW + gapX);
+        const isVowel = VOWELS.has(letter);
+        const isUsed = usedSet.has(letter);
+        const isHit = revealedSet.has(letter);
+        const locked = isVowel ? !canPickVowel : !canPickConsonant;
+        const clickable = !isUsed && !locked;
+
+        const container = this.add.container(x, y);
+        const bg = this.add.graphics();
+
+        let textColor = '#0F172A';
+        if (isUsed && isHit) {
+          // Used & Hit: emerald-dimmed with a small check stamp
+          this.drawLetterTileFace(bg, tileW, tileH, 0x065f46, 0x34d399);
+          textColor = '#6EE7B7';
+        } else if (isUsed) {
+          // Used & Missed: dark slate-dimmed with a subtle slash
+          this.drawLetterTileFace(bg, tileW, tileH, 0x1e293b, 0x475569);
+          bg.lineStyle(3, 0x475569, 0.9);
+          bg.beginPath();
+          bg.moveTo(-tileW / 2 + 10, tileH / 2 - 10);
+          bg.lineTo(tileW / 2 - 10, -tileH / 2 + 10);
+          bg.strokePath();
+          textColor = '#64748B';
+        } else if (isVowel) {
+          // Available vowel: sunny amber/gold
+          this.drawLetterTileFace(bg, tileW, tileH, 0xfacc15, 0xffffff);
+        } else {
+          // Available consonant: crisp white/sky
+          this.drawLetterTileFace(bg, tileW, tileH, 0xffffff, 0x38bdf8);
+        }
+
+        const text = this.add
+          .text(0, 1, letter, {
+            fontFamily: 'Fredoka, system-ui, sans-serif',
+            fontSize: '27px',
+            fontStyle: 'bold',
+            color: textColor,
+          })
+          .setOrigin(0.5);
+
+        container.add([bg, text]);
+
+        if (isUsed && isHit) {
+          const stamp = this.add
+            .text(tileW / 2 - 13, -tileH / 2 + 11, '✓', {
+              fontFamily: 'Fredoka, system-ui, sans-serif',
+              fontSize: '15px',
+              fontStyle: 'bold',
+              color: '#34D399',
+            })
+            .setOrigin(0.5);
+          container.add(stamp);
+        }
+
+        const entry: LetterTileEntry = { letter, container, bg, text, clickable };
+
+        if (clickable) {
+          const hitArea = this.add.rectangle(0, 0, tileW, tileH, 0xffffff, 0.001);
+          hitArea.on('pointerover', () => {
+            if (!this.isLetterTileClickable(entry)) return;
+            this.tweens.killTweensOf(container);
+            this.tweens.add({
+              targets: container,
+              scale: 1.08,
+              duration: 110,
+              ease: 'Back.easeOut',
+            });
+          });
+          hitArea.on('pointerout', () => {
+            this.tweens.killTweensOf(container);
+            this.tweens.add({ targets: container, scale: 1, duration: 130, ease: 'Quad.easeOut' });
+          });
+          hitArea.on('pointerdown', () => {
+            if (!this.isLetterTileClickable(entry)) return;
+            this.tweens.killTweensOf(container);
+            this.tweens.add({
+              targets: container,
+              scale: 0.94,
+              duration: 80,
+              yoyo: true,
+              ease: 'Quad.easeOut',
+            });
+            this.callbacks.onLetterClick?.(letter);
+          });
+          container.add(hitArea);
+          entry.hitArea = hitArea;
+        }
+
+        if (locked && !isUsed) {
+          container.setAlpha(0.45);
+        }
+
+        this.letterBoardContainer!.add(container);
+        this.letterTiles.push(entry);
+      });
+    });
+  }
+
+  private drawLetterTileFace(
+    g: Phaser.GameObjects.Graphics,
+    w: number,
+    h: number,
+    fillHex: number,
+    borderHex: number
+  ) {
+    g.clear();
+    // Subtle drop shadow
+    g.fillStyle(0x0f172a, 0.3);
+    g.fillRoundedRect(-w / 2 + 2, -h / 2 + 4, w, h, 12);
+    // Cartoon face
+    g.fillStyle(fillHex, 1);
+    g.fillRoundedRect(-w / 2, -h / 2, w, h, 12);
+    g.lineStyle(3, borderHex, 1);
+    g.strokeRoundedRect(-w / 2, -h / 2, w, h, 12);
+    // Rounded bevel highlight
+    g.lineStyle(2, 0xffffff, 0.35);
+    g.strokeRoundedRect(-w / 2 + 4, -h / 2 + 4, w - 8, h - 8, 8);
   }
 
   private drawTileFace(
@@ -976,10 +1655,10 @@ export class ClassroomWheelScene extends Phaser.Scene {
     const totalSpan = 1180;
     const gap = 22;
     const cardW = Math.min(290, Math.floor((totalSpan - gap * (count - 1)) / count));
-    const cardH = 98;
+    const cardH = 94;
     const rowWidth = count * cardW + (count - 1) * gap;
     const startX = (1280 - rowWidth) / 2;
-    const centerY = 648;
+    const centerY = 655;
 
     teams.forEach((team, idx) => {
       const isActive = idx === state.activeTeamIndex && !state.roundSolved;
@@ -997,16 +1676,16 @@ export class ClassroomWheelScene extends Phaser.Scene {
 
       // Colored top team header bar
       g.fillStyle(hexToNum(team.color), 1);
-      g.fillRoundedRect(-cardW / 2, -cardH / 2, cardW, 38, { tl: 18, tr: 18, bl: 0, br: 0 });
+      g.fillRoundedRect(-cardW / 2, -cardH / 2, cardW, 36, { tl: 18, tr: 18, bl: 0, br: 0 });
 
       // Active glowing golden border
       g.lineStyle(isActive ? 5 : 3, isActive ? 0xfacc15 : 0x475569, 1);
       g.strokeRoundedRect(-cardW / 2, -cardH / 2, cardW, cardH, 18);
 
       const nameText = this.add
-        .text(0, -cardH / 2 + 19, team.name, {
+        .text(0, -cardH / 2 + 18, team.name, {
           fontFamily: 'Fredoka, system-ui, sans-serif',
-          fontSize: '20px',
+          fontSize: '19px',
           fontStyle: 'bold',
           color: '#FFFFFF',
           stroke: '#0F172A',
@@ -1015,9 +1694,9 @@ export class ClassroomWheelScene extends Phaser.Scene {
         .setOrigin(0.5);
 
       const scoreText = this.add
-        .text(0, 18, `${team.score.toLocaleString('en-US')} PTS`, {
+        .text(0, 16, `${team.score.toLocaleString('en-US')} PTS`, {
           fontFamily: '"JetBrains Mono", monospace',
-          fontSize: '28px',
+          fontSize: '27px',
           fontStyle: 'bold',
           color: isActive ? '#0F172A' : '#FACC15',
         })
@@ -1028,14 +1707,14 @@ export class ClassroomWheelScene extends Phaser.Scene {
       if (isActive) {
         const badgeBg = this.add.graphics();
         badgeBg.fillStyle(0xfacc15, 1);
-        badgeBg.fillRoundedRect(-64, -cardH / 2 - 26, 128, 24, 12);
+        badgeBg.fillRoundedRect(-64, -cardH / 2 - 22, 128, 22, 11);
         badgeBg.lineStyle(2, 0x0f172a, 1);
-        badgeBg.strokeRoundedRect(-64, -cardH / 2 - 26, 128, 24, 12);
+        badgeBg.strokeRoundedRect(-64, -cardH / 2 - 22, 128, 22, 11);
 
         const badgeTxt = this.add
-          .text(0, -cardH / 2 - 14, 'YOUR TURN!', {
+          .text(0, -cardH / 2 - 11, 'YOUR TURN!', {
             fontFamily: 'Fredoka, system-ui, sans-serif',
-            fontSize: '13px',
+            fontSize: '12px',
             fontStyle: 'bold',
             color: '#0F172A',
           })
@@ -1044,6 +1723,25 @@ export class ClassroomWheelScene extends Phaser.Scene {
         card.add([badgeBg, badgeTxt]);
         card.setScale(1.04);
       }
+
+      // Interactive podium card: hover lift + click to switch the active team
+      const hitArea = this.add
+        .rectangle(0, 0, cardW, cardH, 0xffffff, 0.001)
+        .setInteractive({ useHandCursor: true });
+      hitArea.on('pointerover', () => {
+        if (this.isSpinning) return;
+        this.tweens.killTweensOf(card);
+        this.tweens.add({ targets: card, y: centerY - 6, duration: 120, ease: 'Quad.easeOut' });
+      });
+      hitArea.on('pointerout', () => {
+        this.tweens.killTweensOf(card);
+        this.tweens.add({ targets: card, y: centerY, duration: 150, ease: 'Quad.easeOut' });
+      });
+      hitArea.on('pointerdown', () => {
+        if (this.isSpinning) return;
+        this.callbacks.onTeamPodiumClick?.(idx);
+      });
+      card.add(hitArea);
 
       this.podiumsContainer!.add(card);
 
@@ -1081,7 +1779,7 @@ export class ClassroomWheelScene extends Phaser.Scene {
     this.victoryContainer.removeAll(true);
 
     const w = 780;
-    const h = 190;
+    const h = 260;
     const bg = this.add.graphics();
     bg.fillStyle(0x0f172a, 0.45);
     bg.fillRoundedRect(-w / 2 + 6, -h / 2 + 8, w, h, 28);
@@ -1095,33 +1793,79 @@ export class ClassroomWheelScene extends Phaser.Scene {
       : 'PUZZLE SOLVED!';
 
     const title = this.add
-      .text(0, -44, winnerLine, {
+      .text(0, -92, winnerLine, {
         fontFamily: 'Fredoka, system-ui, sans-serif',
-        fontSize: '42px',
+        fontSize: '40px',
         fontStyle: 'bold',
         color: '#FACC15',
       })
       .setOrigin(0.5);
 
     const phrase = this.add
-      .text(0, 18, state.puzzle.phrase, {
+      .text(0, -36, state.puzzle.phrase, {
         fontFamily: 'Fredoka, system-ui, sans-serif',
-        fontSize: '32px',
+        fontSize: '30px',
         fontStyle: 'bold',
         color: '#FFFFFF',
+        wordWrap: { width: w - 80 },
+        align: 'center',
       })
       .setOrigin(0.5);
 
     const sub = this.add
-      .text(0, 62, 'Awesome teamwork! Ready for the next round?', {
+      .text(0, 8, 'Awesome teamwork! Ready for the next round?', {
         fontFamily: '"Plus Jakarta Sans", system-ui, sans-serif',
-        fontSize: '18px',
+        fontSize: '17px',
         fontStyle: 'bold',
         color: '#86EFAC',
       })
       .setOrigin(0.5);
 
-    this.victoryContainer.add([bg, title, phrase, sub]);
+    // Interactive NEXT ROUND / PLAY AGAIN button (emerald + gold cartoon styling)
+    const isFinalRound = state.roundNumber >= state.totalRounds;
+    const btnLabel = isFinalRound ? 'PLAY AGAIN ↻' : 'NEXT ROUND →';
+    const btnW = 320;
+    const btnH = 56;
+    const btn = this.add.container(0, 80);
+    const btnBg = this.add.graphics();
+    btnBg.fillStyle(0x0f172a, 0.35);
+    btnBg.fillRoundedRect(-btnW / 2 + 4, -btnH / 2 + 5, btnW, btnH, 28);
+    btnBg.fillStyle(0x10b981, 1);
+    btnBg.fillRoundedRect(-btnW / 2, -btnH / 2, btnW, btnH, 28);
+    btnBg.lineStyle(4, 0xfacc15, 1);
+    btnBg.strokeRoundedRect(-btnW / 2, -btnH / 2, btnW, btnH, 28);
+    const btnText = this.add
+      .text(0, 0, btnLabel, {
+        fontFamily: 'Fredoka, system-ui, sans-serif',
+        fontSize: '24px',
+        fontStyle: 'bold',
+        color: '#FFFFFF',
+        stroke: '#0F172A',
+        strokeThickness: 3,
+      })
+      .setOrigin(0.5);
+    const btnHit = this.add
+      .rectangle(0, 0, btnW, btnH, 0xffffff, 0.001)
+      .setInteractive({ useHandCursor: true });
+    btnHit.on('pointerover', () => {
+      this.tweens.add({ targets: btn, scale: 1.06, duration: 120, ease: 'Back.easeOut' });
+    });
+    btnHit.on('pointerout', () => {
+      this.tweens.add({ targets: btn, scale: 1, duration: 140, ease: 'Quad.easeOut' });
+    });
+    btnHit.on('pointerdown', () => {
+      this.tweens.add({
+        targets: btn,
+        scale: 0.94,
+        duration: 80,
+        yoyo: true,
+        ease: 'Quad.easeOut',
+      });
+      this.callbacks.onNextRoundClick?.();
+    });
+    btn.add([btnBg, btnText, btnHit]);
+
+    this.victoryContainer.add([bg, title, phrase, sub, btn]);
     this.victoryContainer.setScale(0.4).setAlpha(0);
 
     this.tweens.add({
