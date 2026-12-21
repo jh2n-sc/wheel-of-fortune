@@ -2,6 +2,12 @@ import Phaser from 'phaser';
 import { ALPHABET, MASCOT_OWL_URL, STAGE_THEMES, VOWELS } from '../data/presets';
 import { PuzzleItem, StageThemeId, TeamConfig, WheelWedgeConfig } from '../types/gamePack';
 import { soundEngine } from '../utils/sound';
+import {
+  HostMenuLoadNotice,
+  HostMenuOverlay,
+  HostMenuOverlayCallbacks,
+  HostMenuOverlayState,
+} from './HostMenuOverlay';
 
 export interface StageTeamState extends TeamConfig {
   score: number;
@@ -35,6 +41,7 @@ export interface StageStatePayload {
   canPickConsonant?: boolean;
   canPickVowel?: boolean;
   canToggleStageView?: boolean;
+  hostMenu?: HostMenuOverlayState;
 }
 
 export interface SceneCallbacks {
@@ -46,6 +53,7 @@ export interface SceneCallbacks {
   onNextRoundClick?: () => void;
   onToggleStageViewClick?: () => void;
   onStageViewModeChange?: (mode: StageViewMode) => void;
+  hostMenuCallbacks?: HostMenuOverlayCallbacks;
 }
 
 interface TileEntry {
@@ -55,8 +63,8 @@ interface TileEntry {
   text: Phaser.GameObjects.Text;
   starDot: Phaser.GameObjects.Image;
   revealed: boolean;
-  worldX: number;
-  worldY: number;
+  localX: number;
+  localY: number;
   w: number;
   h: number;
 }
@@ -73,17 +81,23 @@ interface LetterTileEntry {
 // Logical stage is 1280x720, rendered into a 2x (2560x1440) HiDPI backing canvas
 export const STAGE_RENDER_SCALE = 2;
 
-// Dynamic action stage geometry (lower-center slot shared by wheel & letter board)
+// Dynamic action stage geometry (1280x720 logical world)
 const STAGE_CX = 640;
-const STAGE_CY = 448;
-const WHEEL_OFF_X = STAGE_CX - 680;
-const WHEEL_OFF_Y = STAGE_CY + 140;
+const STAGE_CY = 448; // callout banner center
+// Giant hero spotlight roulette wheel (rim radius 200 -> spans y: 198..598 at rest)
+const WHEEL_REST_X = 640;
+const WHEEL_REST_Y = 398;
+const WHEEL_OFF_X = -160;
+const WHEEL_OFF_Y = 580;
 const WHEEL_OFF_ANGLE = -38;
-const WHEEL_OFF_SCALE = 0.86;
-const BOARD_OFF_X = STAGE_CX + 680;
-const BOARD_OFF_Y = STAGE_CY + 140;
+const WHEEL_OFF_SCALE = 0.82;
+// A-Z letter board rest pose (spans y: 322..566 beneath the expanded puzzle board)
+const LETTERS_REST_X = 640;
+const LETTERS_REST_Y = 444;
+const BOARD_OFF_X = 1440;
+const BOARD_OFF_Y = 580;
 const BOARD_OFF_ANGLE = 32;
-const BOARD_OFF_SCALE = 0.88;
+const BOARD_OFF_SCALE = 0.86;
 
 function hexToNum(hex: string): number {
   const clean = hex.replace('#', '');
@@ -118,6 +132,8 @@ export class ClassroomWheelScene extends Phaser.Scene {
   private callbacks: SceneCallbacks;
   private state: StageStatePayload | null = null;
   private isSceneReady = false;
+  private hostMenuOverlay?: HostMenuOverlay;
+  private isHostMenuOpen = false;
 
   // Background & ambient
   private bgImage?: Phaser.GameObjects.Image;
@@ -141,6 +157,7 @@ export class ClassroomWheelScene extends Phaser.Scene {
   private hubPulseTween?: Phaser.Tweens.Tween;
   private lettersCueContainer?: Phaser.GameObjects.Container;
   private lettersCueHit?: Phaser.GameObjects.Rectangle;
+  private wheelSpotlight?: Phaser.GameObjects.Container;
 
   // Interactive A-Z letter board
   private letterBoardContainer?: Phaser.GameObjects.Container;
@@ -151,6 +168,7 @@ export class ClassroomWheelScene extends Phaser.Scene {
   // Stage view state machine & swing choreography
   private stageViewMode: StageViewMode = 'WHEEL_ACTIVE';
   private swingTimer?: Phaser.Time.TimerEvent;
+  private focusMode: 'roulette' | 'letters' = 'roulette';
 
   // Wheel physics
   private wheelRotationDeg = 15;
@@ -161,6 +179,7 @@ export class ClassroomWheelScene extends Phaser.Scene {
 
   // Puzzle board objects
   private boardContainer?: Phaser.GameObjects.Container;
+  private boardToggleHit?: Phaser.GameObjects.Rectangle;
   private tiles: TileEntry[] = [];
   private clueTextObj?: Phaser.GameObjects.Text;
   private clueBgObj?: Phaser.GameObjects.Graphics;
@@ -196,11 +215,13 @@ export class ClassroomWheelScene extends Phaser.Scene {
     this.setupBackground();
     this.setupTopHeader();
     this.setupMascotHost();
+    this.setupWheelSpotlight();
     this.setupWheelSkeleton();
     this.setupLetterBoardSkeleton();
 
-    this.boardContainer = this.add.container(0, 0).setDepth(10);
-    this.podiumsContainer = this.add.container(0, 0).setDepth(12);
+    // Pivot points: board hangs from its top-center, podiums center on their row
+    this.boardContainer = this.add.container(640, 62).setDepth(10);
+    this.podiumsContainer = this.add.container(640, 652).setDepth(12);
     this.bannerContainer = this.add.container(STAGE_CX, STAGE_CY).setDepth(28).setAlpha(0);
     this.victoryContainer = this.add.container(STAGE_CX, 380).setDepth(36).setAlpha(0);
 
@@ -218,14 +239,32 @@ export class ClassroomWheelScene extends Phaser.Scene {
       },
     });
 
+    // Native Phaser Teacher Host Menu overlay (corner button, modal, drag-drop, toast)
+    if (this.callbacks.hostMenuCallbacks) {
+      this.hostMenuOverlay = new HostMenuOverlay(this, this.callbacks.hostMenuCallbacks);
+    }
+    this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => {
+      this.hostMenuOverlay?.destroy();
+      this.hostMenuOverlay = undefined;
+    });
+
     this.isSceneReady = true;
     if (this.state) {
       this.applyState(this.state, true);
     }
+    // Boot in Giant Spotlight Roulette mode: compact board, hidden clue, compact podiums
+    this.applyFocusLayout('roulette', true);
     this.callbacks.onReady?.();
   }
 
   public update(_time: number, delta: number) {
+    const dt = Math.min(34, delta) / 16.667;
+
+    // Slowly rotating golden sunburst aura behind the hero wheel
+    if (this.wheelSpotlight && this.wheelSpotlight.visible) {
+      this.wheelSpotlight.angle += 0.14 * dt;
+    }
+
     if (!this.isSpinning || !this.wheelRotor || this.currentWedges.length === 0) {
       if (this.pointerContainer && Math.abs(this.pointerContainer.angle) > 0.2) {
         this.pointerContainer.angle *= 0.82;
@@ -233,7 +272,6 @@ export class ClassroomWheelScene extends Phaser.Scene {
       return;
     }
 
-    const dt = Math.min(34, delta) / 16.667;
     this.wheelRotationDeg += this.wheelVelocity * dt;
     this.wheelVelocity *= Math.pow(0.986, dt);
 
@@ -268,7 +306,7 @@ export class ClassroomWheelScene extends Phaser.Scene {
       const landedIndex = Math.floor(finalNorm / sliceDeg) % this.currentWedges.length;
       const landed = this.currentWedges[landedIndex];
 
-      this.burstStarsAt(STAGE_CX, 326, 18);
+      this.burstStarsAt(WHEEL_REST_X, WHEEL_REST_Y - 194, 18);
       this.callbacks.onSpinComplete(landed);
       this.syncStageCues();
     }
@@ -288,6 +326,14 @@ export class ClassroomWheelScene extends Phaser.Scene {
     const puzzleChanged = puzzleKey !== this.currentPuzzleKey;
 
     this.applyState(next, themeChanged || wedgesChanged || puzzleChanged, prev);
+  }
+
+  public setDraggingJson(dragging: boolean) {
+    this.hostMenuOverlay?.setDraggingJson(dragging);
+  }
+
+  public showToast(notice: HostMenuLoadNotice | null) {
+    this.hostMenuOverlay?.showToast(notice);
   }
 
   public triggerSpin() {
@@ -341,6 +387,8 @@ export class ClassroomWheelScene extends Phaser.Scene {
     this.tweens.killTweensOf([wheel, board]);
     this.setStageViewMode('SWINGING_TO_LETTERS');
     soundEngine.playSwingWhoosh('to-letters');
+    // Simultaneously expand puzzle board, clue & podiums into Letter focus
+    this.applyFocusLayout('letters', false);
 
     if (this.prefersReducedMotion()) {
       this.tweens.add({
@@ -350,7 +398,7 @@ export class ClassroomWheelScene extends Phaser.Scene {
         onComplete: () => wheel.setVisible(false),
       });
       board
-        .setPosition(STAGE_CX, STAGE_CY)
+        .setPosition(LETTERS_REST_X, LETTERS_REST_Y)
         .setAngle(0)
         .setScale(1)
         .setAlpha(0)
@@ -387,8 +435,8 @@ export class ClassroomWheelScene extends Phaser.Scene {
     this.swingTimer = this.time.delayedCall(140, () => {
       this.tweens.add({
         targets: board,
-        x: STAGE_CX,
-        y: STAGE_CY,
+        x: LETTERS_REST_X,
+        y: LETTERS_REST_Y,
         angle: 0,
         scale: 1,
         alpha: 1,
@@ -414,8 +462,14 @@ export class ClassroomWheelScene extends Phaser.Scene {
         .setScale(BOARD_OFF_SCALE)
         .setAlpha(0)
         .setVisible(false);
-      wheel.setPosition(STAGE_CX, STAGE_CY).setAngle(0).setScale(1).setAlpha(1).setVisible(true);
+      wheel
+        .setPosition(WHEEL_REST_X, WHEEL_REST_Y)
+        .setAngle(0)
+        .setScale(1)
+        .setAlpha(1)
+        .setVisible(true);
       this.setStageViewMode(this.state?.roundSolved ? 'ROUND_SOLVED' : 'WHEEL_ACTIVE');
+      this.applyFocusLayout('roulette', true);
       this.syncStageCues();
       return;
     }
@@ -433,6 +487,8 @@ export class ClassroomWheelScene extends Phaser.Scene {
     this.tweens.killTweensOf([wheel, board]);
     this.setStageViewMode('SWINGING_TO_WHEEL');
     soundEngine.playSwingWhoosh('to-wheel');
+    // Simultaneously collapse puzzle board, clue & podiums into Roulette focus
+    this.applyFocusLayout('roulette', false);
 
     if (this.prefersReducedMotion()) {
       this.tweens.add({
@@ -441,7 +497,12 @@ export class ClassroomWheelScene extends Phaser.Scene {
         duration: 120,
         onComplete: () => board.setVisible(false),
       });
-      wheel.setPosition(STAGE_CX, STAGE_CY).setAngle(0).setScale(1).setAlpha(0).setVisible(true);
+      wheel
+        .setPosition(WHEEL_REST_X, WHEEL_REST_Y)
+        .setAngle(0)
+        .setScale(1)
+        .setAlpha(0)
+        .setVisible(true);
       this.tweens.add({
         targets: wheel,
         alpha: 1,
@@ -474,8 +535,8 @@ export class ClassroomWheelScene extends Phaser.Scene {
     this.swingTimer = this.time.delayedCall(130, () => {
       this.tweens.add({
         targets: wheel,
-        x: STAGE_CX,
-        y: STAGE_CY,
+        x: WHEEL_REST_X,
+        y: WHEEL_REST_Y,
         angle: 0,
         scale: 1,
         alpha: 1,
@@ -550,6 +611,12 @@ export class ClassroomWheelScene extends Phaser.Scene {
     this.lettersCueContainer?.setVisible(showCue);
     this.setHitEnabled(this.lettersCueHit, showCue && wheelActive);
 
+    // Collapsed puzzle board doubles as a Letters toggle during Roulette Time
+    this.setHitEnabled(
+      this.boardToggleHit,
+      showCue && wheelActive && this.focusMode === 'roulette'
+    );
+
     // Letter tiles + wheel button are interactive only while letters are active
     const lettersInteractive = this.isLetterBoardInteractive();
     this.letterTiles.forEach((entry) => {
@@ -564,6 +631,7 @@ export class ClassroomWheelScene extends Phaser.Scene {
     const board = this.letterBoardContainer;
     if (!wheel || !board) {
       this.setStageViewMode('ROUND_SOLVED');
+      this.applyFocusLayout('letters', false);
       return;
     }
     this.tweens.killTweensOf([wheel, board]);
@@ -572,14 +640,21 @@ export class ClassroomWheelScene extends Phaser.Scene {
       this.stageViewMode === 'LETTERS_ACTIVE' ||
       this.stageViewMode === 'SWINGING_TO_LETTERS';
 
+    // Round Solved always settles into Letter focus: the giant wheel parks
+    // off-stage so the full Puzzle Board, Clue & Podiums sit behind the victory.
+    wheel
+      .setPosition(WHEEL_OFF_X, WHEEL_OFF_Y)
+      .setAngle(WHEEL_OFF_ANGLE)
+      .setScale(WHEEL_OFF_SCALE)
+      .setAlpha(0)
+      .setVisible(false);
     if (boardWasActive) {
-      wheel
-        .setPosition(WHEEL_OFF_X, WHEEL_OFF_Y)
-        .setAngle(WHEEL_OFF_ANGLE)
-        .setScale(WHEEL_OFF_SCALE)
-        .setAlpha(0)
-        .setVisible(false);
-      board.setPosition(STAGE_CX, STAGE_CY).setAngle(0).setScale(1).setAlpha(1).setVisible(true);
+      board
+        .setPosition(LETTERS_REST_X, LETTERS_REST_Y)
+        .setAngle(0)
+        .setScale(1)
+        .setAlpha(1)
+        .setVisible(true);
     } else {
       board
         .setPosition(BOARD_OFF_X, BOARD_OFF_Y)
@@ -587,9 +662,9 @@ export class ClassroomWheelScene extends Phaser.Scene {
         .setScale(BOARD_OFF_SCALE)
         .setAlpha(0)
         .setVisible(false);
-      wheel.setPosition(STAGE_CX, STAGE_CY).setAngle(0).setScale(1).setAlpha(1).setVisible(true);
     }
     this.setStageViewMode('ROUND_SOLVED');
+    this.applyFocusLayout('letters', false);
   }
 
   public showCalloutBanner(
@@ -816,6 +891,12 @@ export class ClassroomWheelScene extends Phaser.Scene {
 
     // 9. Refresh interactive cues (hub pulse, toggle pills, tile input)
     this.syncStageCues();
+
+    // 10. Native Phaser Host Menu overlay state sync
+    this.isHostMenuOpen = Boolean(next.hostMenu?.isOpen);
+    if (next.hostMenu) {
+      this.hostMenuOverlay?.sync(next.hostMenu);
+    }
   }
 
   private addText(
@@ -992,18 +1073,49 @@ export class ClassroomWheelScene extends Phaser.Scene {
     });
   }
 
+  private setupWheelSpotlight() {
+    // Rotating golden sunburst aura behind the hero wheel (depth 8, behind wheelRoot)
+    this.wheelSpotlight = this.add.container(WHEEL_REST_X, WHEEL_REST_Y).setDepth(8);
+
+    // Soft radial glow circles
+    const glow = this.add.graphics();
+    glow.fillStyle(0xfacc15, 0.1);
+    glow.fillCircle(0, 0, 275);
+    glow.fillStyle(0xfef08a, 0.14);
+    glow.fillCircle(0, 0, 234);
+    glow.fillStyle(0xfacc15, 0.2);
+    glow.fillCircle(0, 0, 198);
+
+    // 12 alternating translucent golden sunburst rays
+    const rays = this.add.graphics();
+    const rayCount = 12;
+    const slot = (Math.PI * 2) / rayCount;
+    for (let i = 0; i < rayCount; i++) {
+      const a0 = i * slot;
+      const a1 = a0 + slot * 0.55;
+      rays.fillStyle(i % 2 === 0 ? 0xfacc15 : 0xfef08a, i % 2 === 0 ? 0.26 : 0.18);
+      rays.beginPath();
+      rays.moveTo(0, 0);
+      rays.arc(0, 0, 275, a0, a1, false);
+      rays.closePath();
+      rays.fillPath();
+    }
+
+    this.wheelSpotlight.add([glow, rays]);
+  }
+
   private setupWheelSkeleton() {
-    this.wheelRoot = this.add.container(STAGE_CX, STAGE_CY).setDepth(10);
+    this.wheelRoot = this.add.container(WHEEL_REST_X, WHEEL_REST_Y).setDepth(10);
 
     // Soft drop shadow behind wheel
-    const shadow = this.add.circle(5, 8, 134, 0x0f172a, 0.36);
+    const shadow = this.add.circle(5, 8, 206, 0x0f172a, 0.36);
 
-    // Outer wooden/golden TV rim (radius 128 -> spans y: 320..576)
+    // Outer wooden/golden TV rim (radius 200 -> spans y: 192..592, clear of board & podiums)
     const rim = this.add.graphics();
     rim.fillStyle(0x1e293b, 1);
-    rim.fillCircle(0, 0, 128);
-    rim.lineStyle(7, 0xfacc15, 1);
-    rim.strokeCircle(0, 0, 124);
+    rim.fillCircle(0, 0, 200);
+    rim.lineStyle(8, 0xfacc15, 1);
+    rim.strokeCircle(0, 0, 195);
 
     this.wheelRoot.add([shadow, rim]);
 
@@ -1011,9 +1123,9 @@ export class ClassroomWheelScene extends Phaser.Scene {
     this.wheelBulbs = [];
     for (let i = 0; i < 24; i++) {
       const a = (i / 24) * Math.PI * 2;
-      const bx = Math.cos(a) * 122;
-      const by = Math.sin(a) * 122;
-      const bulb = this.add.circle(bx, by, 4.5, 0xfef08a, 1);
+      const bx = Math.cos(a) * 193;
+      const by = Math.sin(a) * 193;
+      const bulb = this.add.circle(bx, by, 5.5, 0xfef08a, 1);
       this.wheelBulbs.push(bulb);
       this.wheelRoot.add(bulb);
     }
@@ -1022,27 +1134,28 @@ export class ClassroomWheelScene extends Phaser.Scene {
     this.wheelRotor = this.add.container(0, 0);
     this.wheelRoot.add(this.wheelRotor);
 
-    // Center interactive SPIN button hub (radius 34)
+    // Center interactive SPIN button hub (radius 46)
     this.hubButton = this.add.container(0, 0);
     const hubBg = this.add.graphics();
     hubBg.fillStyle(0x0f172a, 0.35);
-    hubBg.fillCircle(2, 3, 36);
+    hubBg.fillCircle(3, 4, 48);
     hubBg.fillStyle(0xfacc15, 1);
-    hubBg.fillCircle(0, 0, 34);
-    hubBg.lineStyle(4, 0xffffff, 1);
-    hubBg.strokeCircle(0, 0, 34);
+    hubBg.fillCircle(0, 0, 46);
+    hubBg.lineStyle(5, 0xffffff, 1);
+    hubBg.strokeCircle(0, 0, 46);
 
     const hubText = this.addText(0, 0, 'SPIN!', {
       fontFamily: 'Fredoka, system-ui, sans-serif',
-      fontSize: '19px',
+      fontSize: '26px',
       fontStyle: 'bold',
       color: '#0F172A',
     }).setOrigin(0.5);
 
     const hitCircle = this.add
-      .circle(0, 0, 36, 0xffffff, 0.001)
+      .circle(0, 0, 48, 0xffffff, 0.001)
       .setInteractive({ useHandCursor: true });
     hitCircle.on('pointerdown', () => {
+      if (this.isHostMenuOpen) return;
       if (this.stageViewMode !== 'WHEEL_ACTIVE' || this.isSpinning || this.state?.roundSolved) {
         return;
       }
@@ -1063,21 +1176,21 @@ export class ClassroomWheelScene extends Phaser.Scene {
     this.hubPulseTween.pause();
 
     // Golden clapper arrow mounted INSIDE wheelRoot so it swings off-stage with the wheel
-    this.pointerContainer = this.add.container(0, -124);
+    this.pointerContainer = this.add.container(0, -196);
     const pointerG = this.add.graphics();
     pointerG.fillStyle(0x0f172a, 0.35);
-    pointerG.fillTriangle(-13, -4, 13, -4, 2, 30);
+    pointerG.fillTriangle(-19, -6, 19, -6, 3, 44);
     pointerG.fillStyle(0xf59e0b, 1);
-    pointerG.fillTriangle(-15, -9, 15, -9, 0, 27);
-    pointerG.lineStyle(3, 0xffffff, 1);
-    pointerG.strokeTriangle(-15, -9, 15, -9, 0, 27);
+    pointerG.fillTriangle(-22, -13, 22, -13, 0, 40);
+    pointerG.lineStyle(4, 0xffffff, 1);
+    pointerG.strokeTriangle(-22, -13, 22, -13, 0, 40);
     pointerG.fillStyle(0x1e293b, 1);
-    pointerG.fillCircle(0, -3, 5);
+    pointerG.fillCircle(0, -4, 7);
     this.pointerContainer.add(pointerG);
     this.wheelRoot.add(this.pointerContainer);
 
-    // Cheerful in-canvas "LETTERS" cue pill tucked beside the wheel (swings with it)
-    this.lettersCueContainer = this.add.container(210, 88);
+    // Cheerful in-canvas "LETTERS" cue pill at the giant wheel's lower-right (swings with it)
+    this.lettersCueContainer = this.add.container(295, 145);
     const cueBg = this.add.graphics();
     cueBg.fillStyle(0x0f172a, 0.35);
     cueBg.fillRoundedRect(-69, -16, 144, 40, 20);
@@ -1111,6 +1224,7 @@ export class ClassroomWheelScene extends Phaser.Scene {
       });
     });
     this.lettersCueHit.on('pointerdown', () => {
+      if (this.isHostMenuOpen) return;
       if (this.stageViewMode !== 'WHEEL_ACTIVE' || this.isSpinning || this.state?.roundSolved) {
         return;
       }
@@ -1139,7 +1253,7 @@ export class ClassroomWheelScene extends Phaser.Scene {
     if (!this.wheelRotor) return;
     this.wheelRotor.removeAll(true);
 
-    const radius = 114;
+    const radius = 184;
     const count = wedges.length;
     const sliceDeg = 360 / count;
     const g = this.add.graphics();
@@ -1166,12 +1280,12 @@ export class ClassroomWheelScene extends Phaser.Scene {
     // Outer peg dots
     for (let i = 0; i < count; i++) {
       const pegRad = Phaser.Math.DegToRad(i * sliceDeg - 90);
-      const px = Math.cos(pegRad) * (radius - 4);
-      const py = Math.sin(pegRad) * (radius - 4);
+      const px = Math.cos(pegRad) * (radius - 6);
+      const py = Math.sin(pegRad) * (radius - 6);
       g.fillStyle(0xffffff, 1);
-      g.fillCircle(px, py, 4);
+      g.fillCircle(px, py, 5);
       g.lineStyle(2, 0x0f172a, 0.9);
-      g.strokeCircle(px, py, 4);
+      g.strokeCircle(px, py, 5);
     }
 
     this.wheelRotor.add(g);
@@ -1181,18 +1295,18 @@ export class ClassroomWheelScene extends Phaser.Scene {
       const wedge = wedges[i];
       const midDeg = i * sliceDeg + sliceDeg / 2 - 90;
       const midRad = Phaser.Math.DegToRad(midDeg);
-      const labelRadius = 72;
+      const labelRadius = 122;
       const lx = Math.cos(midRad) * labelRadius;
       const ly = Math.sin(midRad) * labelRadius;
 
-      const fontSize = wedge.label.length > 7 ? '11px' : wedge.label.length > 4 ? '13px' : '17px';
+      const fontSize = wedge.label.length > 7 ? '16px' : wedge.label.length > 4 ? '20px' : '25px';
       const txt = this.addText(lx, ly, wedge.label, {
         fontFamily: 'Fredoka, system-ui, sans-serif',
         fontSize,
         fontStyle: 'bold',
         color: wedge.textColor,
         stroke: wedge.textColor === '#FFFFFF' ? '#0F172A' : '#FFFFFF',
-        strokeThickness: 2,
+        strokeThickness: 3,
       })
         .setOrigin(0.5)
         .setRotation(midRad);
@@ -1209,30 +1323,29 @@ export class ClassroomWheelScene extends Phaser.Scene {
     this.tiles = [];
 
     const meta = STAGE_THEMES[state.theme];
-    const bx = 118;
-    const by = 62;
     const bw = 1010;
     const bh = 240;
+    const left = -bw / 2; // boardContainer pivot is the board's top-center (0, 0)
 
-    // Outer Board Frame (wide centered plaque x: 118..1128, y: 62..302)
+    // Outer Board Frame (local x: -505..505, y: 0..240)
     const frame = this.add.graphics();
     frame.fillStyle(0x0f172a, 0.35);
-    frame.fillRoundedRect(bx + 6, by + 8, bw, bh, 26);
+    frame.fillRoundedRect(left + 6, 8, bw, bh, 26);
     frame.fillStyle(meta.boardBgHex, 0.94);
-    frame.fillRoundedRect(bx, by, bw, bh, 26);
+    frame.fillRoundedRect(left, 0, bw, bh, 26);
     frame.lineStyle(7, meta.boardFrameHex, 1);
-    frame.strokeRoundedRect(bx, by, bw, bh, 26);
+    frame.strokeRoundedRect(left, 0, bw, bh, 26);
     this.boardContainer.add(frame);
 
-    // Category Plaque at top of board (y: 70..104)
+    // Category Plaque at top of board (local y: 8..42)
     const catW = Math.min(640, bw - 340);
     const catBg = this.add.graphics();
     catBg.fillStyle(meta.bannerBgHex, 1);
-    catBg.fillRoundedRect(bx + (bw - catW) / 2, by + 8, catW, 34, 14);
+    catBg.fillRoundedRect(-catW / 2, 8, catW, 34, 14);
     catBg.lineStyle(3, 0xffffff, 0.9);
-    catBg.strokeRoundedRect(bx + (bw - catW) / 2, by + 8, catW, 34, 14);
+    catBg.strokeRoundedRect(-catW / 2, 8, catW, 34, 14);
 
-    const catText = this.addText(bx + bw / 2, by + 25, state.puzzle.category.toUpperCase(), {
+    const catText = this.addText(0, 25, state.puzzle.category.toUpperCase(), {
       fontFamily: 'Fredoka, system-ui, sans-serif',
       fontSize: '21px',
       fontStyle: 'bold',
@@ -1241,7 +1354,7 @@ export class ClassroomWheelScene extends Phaser.Scene {
 
     this.boardContainer.add([catBg, catText]);
 
-    // Build centered word-wrapped tile rows (tiles live in y: 110..248)
+    // Build centered word-wrapped tile rows (tiles live in local y: 48..186)
     const lines = wrapPhraseForKidsBoard(state.puzzle.phrase);
     const maxCols = Math.max(6, ...lines.map((l) => l.length));
 
@@ -1257,12 +1370,12 @@ export class ClassroomWheelScene extends Phaser.Scene {
     const fontSize = Math.max(22, Math.min(44, Math.round(tileH * 0.6)));
 
     const totalGridH = lines.length * tileH + (lines.length - 1) * gap;
-    const gridStartY = by + 48 + Math.floor((availH - totalGridH) / 2);
+    const gridStartY = 48 + Math.floor((availH - totalGridH) / 2);
     const revealedSet = new Set(state.revealedLetters);
 
     lines.forEach((line, rowIdx) => {
       const rowWidth = line.length * tileW + (line.length - 1) * gap;
-      const startX = bx + (bw - rowWidth) / 2;
+      const startX = -rowWidth / 2;
       const rowY = gridStartY + rowIdx * (tileH + gap) + tileH / 2;
 
       for (let col = 0; col < line.length; col++) {
@@ -1302,24 +1415,24 @@ export class ClassroomWheelScene extends Phaser.Scene {
           text,
           starDot,
           revealed: isRevealed,
-          worldX: tileX,
-          worldY: rowY,
+          localX: tileX,
+          localY: rowY,
           w: tileW,
           h: tileH,
         });
       }
     });
 
-    // Clue bar along the bottom of the puzzle plaque (y: 254..294), hidden when no clue
+    // Clue bar along the bottom of the puzzle plaque (local y: 192..232), hidden when no clue
     this.clueBgObj = this.add.graphics();
     this.clueBgObj.fillStyle(0xfefce8, 0.96);
-    this.clueBgObj.fillRoundedRect(bx + 26, by + 192, bw - 52, 40, 12);
+    this.clueBgObj.fillRoundedRect(left + 26, 192, bw - 52, 40, 12);
     this.clueBgObj.lineStyle(3, 0xf59e0b, 1);
-    this.clueBgObj.strokeRoundedRect(bx + 26, by + 192, bw - 52, 40, 12);
+    this.clueBgObj.strokeRoundedRect(left + 26, 192, bw - 52, 40, 12);
 
     this.clueTextObj = this.addText(
-      bx + bw / 2,
-      by + 212,
+      0,
+      212,
       state.puzzle.clue ? `Clue: ${state.puzzle.clue}` : '',
       {
         fontFamily: '"Plus Jakarta Sans", system-ui, sans-serif',
@@ -1332,6 +1445,29 @@ export class ClassroomWheelScene extends Phaser.Scene {
     ).setOrigin(0.5);
 
     this.boardContainer.add([this.clueBgObj, this.clueTextObj]);
+
+    // Tap the collapsed board during Roulette Time to swing open the Letter Board
+    this.boardToggleHit = this.add.rectangle(0, bh / 2, bw, bh, 0xffffff, 0.001);
+    this.boardToggleHit.setInteractive({ useHandCursor: true });
+    this.boardToggleHit.on('pointerdown', () => {
+      if (this.isHostMenuOpen) return;
+      const st = this.state;
+      if (
+        this.focusMode === 'roulette' &&
+        this.stageViewMode === 'WHEEL_ACTIVE' &&
+        !this.isSpinning &&
+        !st?.roundSolved &&
+        (st?.canToggleStageView ?? true)
+      ) {
+        if (this.callbacks.onToggleStageViewClick) {
+          this.callbacks.onToggleStageViewClick();
+        } else {
+          this.swingToLetters();
+        }
+      }
+    });
+    this.boardContainer.add(this.boardToggleHit);
+
     this.syncClueVisibility(state);
   }
 
@@ -1414,6 +1550,7 @@ export class ClassroomWheelScene extends Phaser.Scene {
       this.tweens.add({ targets: wheelBtn, scale: 1, duration: 140, ease: 'Quad.easeOut' });
     });
     btnHit.on('pointerdown', () => {
+      if (this.isHostMenuOpen) return;
       if (!this.isLetterBoardInteractive()) return;
       this.tweens.add({
         targets: wheelBtn,
@@ -1520,6 +1657,7 @@ export class ClassroomWheelScene extends Phaser.Scene {
             this.tweens.add({ targets: container, scale: 1, duration: 130, ease: 'Quad.easeOut' });
           });
           hitArea.on('pointerdown', () => {
+            if (this.isHostMenuOpen) return;
             if (!this.isLetterTileClickable(entry)) return;
             this.tweens.killTweensOf(container);
             this.tweens.add({
@@ -1622,7 +1760,11 @@ export class ClassroomWheelScene extends Phaser.Scene {
               );
               tile.starDot.setAlpha(0);
               tile.text.setAlpha(1);
-              this.burstStarsAt(tile.worldX, tile.worldY, 12);
+              // Burst stars right on top of the tile at any board scale/position
+              const bc = this.boardContainer;
+              const burstX = bc ? bc.x + tile.localX * bc.scaleX : tile.localX;
+              const burstY = bc ? bc.y + tile.localY * bc.scaleY : tile.localY;
+              this.burstStarsAt(burstX, burstY, 12);
 
               this.tweens.add({
                 targets: tile.container,
@@ -1639,9 +1781,154 @@ export class ClassroomWheelScene extends Phaser.Scene {
   }
 
   private syncClueVisibility(state: StageStatePayload) {
-    const visible = Boolean(state.showClue && state.puzzle.clue);
+    // The clue only ever shows during Letter focus: toggling it in Roulette Time
+    // updates state without popping the clue open until Letter Time.
+    const visible = Boolean(state.showClue && state.puzzle.clue) && this.focusMode === 'letters';
+    // During an in-flight focus fade, applyFocusLayout owns the clue bar
+    if (this.clueBgObj && this.tweens.isTweening(this.clueBgObj)) return;
     this.clueBgObj?.setVisible(visible);
     this.clueTextObj?.setVisible(visible);
+    this.clueBgObj?.setAlpha(visible ? 1 : 0);
+    this.clueTextObj?.setAlpha(visible ? 1 : 0);
+  }
+
+  private applyFocusLayout(focus: 'roulette' | 'letters', immediate = false) {
+    this.focusMode = focus;
+
+    const board = this.boardContainer;
+    const podiums = this.podiumsContainer;
+    const spotlight = this.wheelSpotlight;
+    const clueTargets: (Phaser.GameObjects.Graphics | Phaser.GameObjects.Text)[] = [];
+    if (this.clueBgObj) clueTargets.push(this.clueBgObj);
+    if (this.clueTextObj) clueTargets.push(this.clueTextObj);
+
+    // Kill any running layout tweens so a new focus always starts clean
+    const layoutTargets: (Phaser.GameObjects.Graphics | Phaser.GameObjects.Text | Phaser.GameObjects.Container)[] =
+      [...clueTargets];
+    if (board) layoutTargets.push(board);
+    if (podiums) layoutTargets.push(podiums);
+    if (spotlight) layoutTargets.push(spotlight);
+    if (layoutTargets.length > 0) this.tweens.killTweensOf(layoutTargets);
+
+    const duration = immediate ? 0 : this.prefersReducedMotion() ? 120 : 460;
+    const wantsClue = Boolean(this.state?.showClue && this.state?.puzzle.clue);
+
+    if (focus === 'roulette') {
+      // Compact top strip (y: 54..174), hidden clue, compact bottom podiums, hero wheel aura on
+      if (board) {
+        if (duration === 0) {
+          board.setPosition(640, 54).setScale(0.5);
+        } else {
+          this.tweens.add({
+            targets: board,
+            x: 640,
+            y: 54,
+            scaleX: 0.5,
+            scaleY: 0.5,
+            duration,
+            ease: 'Quad.easeInOut',
+          });
+        }
+      }
+      if (clueTargets.length > 0) {
+        if (duration === 0) {
+          clueTargets.forEach((o) => o.setAlpha(0).setVisible(false));
+        } else {
+          this.tweens.add({
+            targets: clueTargets,
+            alpha: 0,
+            duration,
+            ease: 'Quad.easeInOut',
+            onComplete: () => clueTargets.forEach((o) => o.setVisible(false)),
+          });
+        }
+      }
+      if (podiums) {
+        if (duration === 0) {
+          podiums.setPosition(640, 668).setScale(0.84);
+        } else {
+          this.tweens.add({
+            targets: podiums,
+            x: 640,
+            y: 668,
+            scaleX: 0.84,
+            scaleY: 0.84,
+            duration,
+            ease: 'Quad.easeInOut',
+          });
+        }
+      }
+      if (spotlight) {
+        spotlight.setVisible(true);
+        if (duration === 0) {
+          spotlight.setAlpha(1);
+        } else {
+          this.tweens.add({ targets: spotlight, alpha: 1, duration, ease: 'Quad.easeOut' });
+        }
+      }
+    } else {
+      // Full hero puzzle board, clue when enabled, full podiums, wheel aura off
+      if (board) {
+        if (duration === 0) {
+          board.setPosition(640, 62).setScale(1);
+        } else {
+          this.tweens.add({
+            targets: board,
+            x: 640,
+            y: 62,
+            scaleX: 1,
+            scaleY: 1,
+            duration,
+            ease: 'Quad.easeInOut',
+          });
+        }
+      }
+      if (clueTargets.length > 0) {
+        if (wantsClue) {
+          clueTargets.forEach((o) => o.setVisible(true));
+          if (duration === 0) {
+            clueTargets.forEach((o) => o.setAlpha(1));
+          } else {
+            this.tweens.add({
+              targets: clueTargets,
+              alpha: 1,
+              duration,
+              ease: 'Quad.easeOut',
+            });
+          }
+        } else {
+          clueTargets.forEach((o) => o.setAlpha(0).setVisible(false));
+        }
+      }
+      if (podiums) {
+        if (duration === 0) {
+          podiums.setPosition(640, 652).setScale(1);
+        } else {
+          this.tweens.add({
+            targets: podiums,
+            x: 640,
+            y: 652,
+            scaleX: 1,
+            scaleY: 1,
+            duration,
+            ease: 'Quad.easeInOut',
+          });
+        }
+      }
+      if (spotlight) {
+        if (duration === 0) {
+          spotlight.setAlpha(0).setVisible(false);
+        } else {
+          this.tweens.add({
+            targets: spotlight,
+            alpha: 0,
+            duration,
+            ease: 'Quad.easeIn',
+            onComplete: () => spotlight.setVisible(false),
+          });
+        }
+      }
+    }
   }
 
   private rebuildTeamPodiums(state: StageStatePayload) {
@@ -1655,28 +1942,34 @@ export class ClassroomWheelScene extends Phaser.Scene {
     const cardW = Math.min(290, Math.floor((totalSpan - gap * (count - 1)) / count));
     const cardH = 94;
     const rowWidth = count * cardW + (count - 1) * gap;
-    const startX = (1280 - rowWidth) / 2;
-    const centerY = 655;
 
     teams.forEach((team, idx) => {
       const isActive = idx === state.activeTeamIndex && !state.roundSolved;
-      const cx = startX + idx * (cardW + gap) + cardW / 2;
-      const card = this.add.container(cx, centerY);
+      // Local coordinates centered around the podiumsContainer pivot (0, 0)
+      const localX = -rowWidth / 2 + idx * (cardW + gap) + cardW / 2;
+      const card = this.add.container(localX, 0);
 
       const g = this.add.graphics();
+
+      // Soft outer golden glow/halo behind the active card (never inverts team colors)
+      if (isActive) {
+        g.fillStyle(0xfacc15, 0.24);
+        g.fillRoundedRect(-cardW / 2 - 10, -cardH / 2 - 10, cardW + 20, cardH + 20, 26);
+      }
+
       // Shadow
       g.fillStyle(0x0f172a, 0.38);
       g.fillRoundedRect(-cardW / 2 + 4, -cardH / 2 + 6, cardW, cardH, 18);
 
-      // Podium body
-      g.fillStyle(isActive ? 0xffffff : 0x0f172a, isActive ? 0.98 : 0.88);
+      // Podium body — same dark studio navy for ALL teams (active AND inactive)
+      g.fillStyle(0x0f172a, 0.92);
       g.fillRoundedRect(-cardW / 2, -cardH / 2, cardW, cardH, 18);
 
       // Colored top team header bar
       g.fillStyle(hexToNum(team.color), 1);
       g.fillRoundedRect(-cardW / 2, -cardH / 2, cardW, 36, { tl: 18, tr: 18, bl: 0, br: 0 });
 
-      // Active glowing golden border
+      // Border: thick glowing golden for the active team, subtle slate otherwise
       g.lineStyle(isActive ? 5 : 3, isActive ? 0xfacc15 : 0x475569, 1);
       g.strokeRoundedRect(-cardW / 2, -cardH / 2, cardW, cardH, 18);
 
@@ -1689,11 +1982,12 @@ export class ClassroomWheelScene extends Phaser.Scene {
         strokeThickness: 2,
       }).setOrigin(0.5);
 
+      // Unified golden-yellow points text on every team
       const scoreText = this.addText(0, 16, `${team.score.toLocaleString('en-US')} PTS`, {
         fontFamily: '"JetBrains Mono", monospace',
         fontSize: '27px',
         fontStyle: 'bold',
-        color: isActive ? '#0F172A' : '#FACC15',
+        color: '#FACC15',
       }).setOrigin(0.5);
 
       card.add([g, nameText, scoreText]);
@@ -1713,7 +2007,7 @@ export class ClassroomWheelScene extends Phaser.Scene {
         }).setOrigin(0.5);
 
         card.add([badgeBg, badgeTxt]);
-        card.setScale(1.04);
+        card.setScale(1.05);
       }
 
       // Interactive podium card: hover lift + click to switch the active team
@@ -1723,13 +2017,14 @@ export class ClassroomWheelScene extends Phaser.Scene {
       hitArea.on('pointerover', () => {
         if (this.isSpinning) return;
         this.tweens.killTweensOf(card);
-        this.tweens.add({ targets: card, y: centerY - 6, duration: 120, ease: 'Quad.easeOut' });
+        this.tweens.add({ targets: card, y: -6, duration: 120, ease: 'Quad.easeOut' });
       });
       hitArea.on('pointerout', () => {
         this.tweens.killTweensOf(card);
-        this.tweens.add({ targets: card, y: centerY, duration: 150, ease: 'Quad.easeOut' });
+        this.tweens.add({ targets: card, y: 0, duration: 150, ease: 'Quad.easeOut' });
       });
       hitArea.on('pointerdown', () => {
+        if (this.isHostMenuOpen) return;
         if (this.isSpinning) return;
         this.callbacks.onTeamPodiumClick?.(idx);
       });
@@ -1737,11 +2032,14 @@ export class ClassroomWheelScene extends Phaser.Scene {
 
       this.podiumsContainer!.add(card);
 
-      // Score pop floating delta animation
+      // Score pop floating delta animation at the podium's live world position
       const prevScore = this.lastScores[team.id];
       if (typeof prevScore === 'number' && team.score > prevScore) {
         const diff = team.score - prevScore;
-        const floatTxt = this.addText(cx, centerY - 56, `+${diff}!`, {
+        const pc = this.podiumsContainer!;
+        const popX = pc.x + localX * pc.scaleX;
+        const popY = pc.y - 52 * pc.scaleY;
+        const floatTxt = this.addText(popX, popY, `+${diff}!`, {
           fontFamily: 'Fredoka, system-ui, sans-serif',
           fontSize: '30px',
           fontStyle: 'bold',
@@ -1754,7 +2052,7 @@ export class ClassroomWheelScene extends Phaser.Scene {
 
         this.tweens.add({
           targets: floatTxt,
-          y: centerY - 125,
+          y: popY - 70,
           alpha: 0,
           duration: 1150,
           ease: 'Quad.easeOut',
@@ -1837,6 +2135,7 @@ export class ClassroomWheelScene extends Phaser.Scene {
       this.tweens.add({ targets: btn, scale: 1, duration: 140, ease: 'Quad.easeOut' });
     });
     btnHit.on('pointerdown', () => {
+      if (this.isHostMenuOpen) return;
       this.tweens.add({
         targets: btn,
         scale: 0.94,

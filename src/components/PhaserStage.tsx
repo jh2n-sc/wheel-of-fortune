@@ -6,7 +6,11 @@ import {
   StageStatePayload,
   StageViewMode,
 } from '../phaser/ClassroomWheelScene';
-import { WheelWedgeConfig } from '../types/gamePack';
+import {
+  HostMenuLoadNotice,
+  HostMenuOverlayCallbacks,
+} from '../phaser/HostMenuOverlay';
+import { StageThemeId, WheelWedgeConfig } from '../types/gamePack';
 
 export interface PhaserStageHandle {
   triggerSpin: () => void;
@@ -17,6 +21,8 @@ export interface PhaserStageHandle {
   celebrateMascot: (big?: boolean) => void;
   sympathizeMascot: () => void;
   launchVictoryConfetti: () => void;
+  setDraggingJson: (dragging: boolean) => void;
+  showToast: (notice: HostMenuLoadNotice | null) => void;
 }
 
 export interface PhaserStageProps {
@@ -28,6 +34,7 @@ export interface PhaserStageProps {
   onNextRoundClick: () => void;
   onToggleStageViewClick: () => void;
   onStageViewModeChange: (mode: StageViewMode) => void;
+  hostMenuCallbacks: HostMenuOverlayCallbacks;
 }
 
 export const PhaserStage = React.forwardRef<PhaserStageHandle, PhaserStageProps>(
@@ -41,6 +48,7 @@ export const PhaserStage = React.forwardRef<PhaserStageHandle, PhaserStageProps>
       onNextRoundClick,
       onToggleStageViewClick,
       onStageViewModeChange,
+      hostMenuCallbacks,
     },
     ref
   ) => {
@@ -55,6 +63,7 @@ export const PhaserStage = React.forwardRef<PhaserStageHandle, PhaserStageProps>
     const onNextRoundClickRef = useRef(onNextRoundClick);
     const onToggleStageViewClickRef = useRef(onToggleStageViewClick);
     const onStageViewModeChangeRef = useRef(onStageViewModeChange);
+    const hostMenuCallbacksRef = useRef(hostMenuCallbacks);
     const latestStateRef = useRef(stageState);
 
     onSpinCompleteRef.current = onSpinComplete;
@@ -64,6 +73,7 @@ export const PhaserStage = React.forwardRef<PhaserStageHandle, PhaserStageProps>
     onNextRoundClickRef.current = onNextRoundClick;
     onToggleStageViewClickRef.current = onToggleStageViewClick;
     onStageViewModeChangeRef.current = onStageViewModeChange;
+    hostMenuCallbacksRef.current = hostMenuCallbacks;
     latestStateRef.current = stageState;
 
     useImperativeHandle(ref, () => ({
@@ -76,6 +86,8 @@ export const PhaserStage = React.forwardRef<PhaserStageHandle, PhaserStageProps>
       celebrateMascot: (big) => sceneRef.current?.celebrateMascot(big),
       sympathizeMascot: () => sceneRef.current?.sympathizeMascot(),
       launchVictoryConfetti: () => sceneRef.current?.launchVictoryConfetti(),
+      setDraggingJson: (dragging) => sceneRef.current?.setDraggingJson(dragging),
+      showToast: (notice) => sceneRef.current?.showToast(notice),
     }));
 
     useEffect(() => {
@@ -90,6 +102,28 @@ export const PhaserStage = React.forwardRef<PhaserStageHandle, PhaserStageProps>
         onNextRoundClick: () => onNextRoundClickRef.current(),
         onToggleStageViewClick: () => onToggleStageViewClickRef.current(),
         onStageViewModeChange: (mode) => onStageViewModeChangeRef.current(mode),
+        hostMenuCallbacks: {
+          onToggleOpen: () => hostMenuCallbacksRef.current.onToggleOpen(),
+          onClose: () => hostMenuCallbacksRef.current.onClose(),
+          onSelectTheme: (theme: StageThemeId) =>
+            hostMenuCallbacksRef.current.onSelectTheme(theme),
+          onPreviousRound: () => hostMenuCallbacksRef.current.onPreviousRound(),
+          onNextRound: () => hostMenuCallbacksRef.current.onNextRound(),
+          onAwardSolve: () => hostMenuCallbacksRef.current.onAwardSolve(),
+          onRevealHintLetter: () => hostMenuCallbacksRef.current.onRevealHintLetter(),
+          onToggleClue: () => hostMenuCallbacksRef.current.onToggleClue(),
+          onToggleStageView: () => hostMenuCallbacksRef.current.onToggleStageView(),
+          onSelectTeam: (teamIndex: number) =>
+            hostMenuCallbacksRef.current.onSelectTeam(teamIndex),
+          onAdjustTeamScore: (teamIndex: number, delta: number) =>
+            hostMenuCallbacksRef.current.onAdjustTeamScore(teamIndex, delta),
+          onResetScores: () => hostMenuCallbacksRef.current.onResetScores(),
+          onToggleRequireSpin: () => hostMenuCallbacksRef.current.onToggleRequireSpin(),
+          onToggleSound: () => hostMenuCallbacksRef.current.onToggleSound(),
+          onToggleFullscreen: () => hostMenuCallbacksRef.current.onToggleFullscreen(),
+          onOpenJsonPicker: () => hostMenuCallbacksRef.current.onOpenJsonPicker(),
+          onBackToCreate: () => hostMenuCallbacksRef.current.onBackToCreate(),
+        },
         onReady: () => {
           scene.syncState(latestStateRef.current);
         },

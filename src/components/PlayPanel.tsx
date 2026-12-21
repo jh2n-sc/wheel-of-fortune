@@ -11,10 +11,12 @@ import {
   StageTeamState,
   StageViewMode,
 } from '../phaser/ClassroomWheelScene';
+import {
+  HostMenuOverlayCallbacks,
+  HostMenuOverlayState,
+} from '../phaser/HostMenuOverlay';
 import { PhaserStage, PhaserStageHandle } from './PhaserStage';
-import { HostMenuDrawer } from './HostMenuDrawer';
 import { soundEngine } from '../utils/sound';
-import { AlertCircle, CheckCircle2 } from 'lucide-react';
 
 interface PlayPanelProps {
   pack: GamePack;
@@ -737,8 +739,29 @@ export const PlayPanel: React.FC<PlayPanelProps> = ({
     stageViewMode,
   ]);
 
-  const stageState: StageStatePayload = useMemo(
-    () => ({
+  const stageState: StageStatePayload = useMemo(() => {
+    const hostMenuState: HostMenuOverlayState = {
+      isOpen: isHostMenuOpen,
+      packTitle: pack.title,
+      roundIndex,
+      totalRounds: pack.puzzles.length,
+      currentPuzzle,
+      teacherPrompt,
+      liveTheme,
+      showClue,
+      roundSolved: showStep === 'ROUND_SOLVED',
+      isInputLocked,
+      remainingHintCount: unrevealedPuzzleLetters.length,
+      isLettersView: stageViewMode === 'LETTERS_ACTIVE',
+      teams,
+      activeTeamIndex,
+      requireSpin,
+      soundEnabled,
+      isFullscreen,
+      isDraggingJson,
+      loadNotice,
+    };
+    return {
       packTitle: pack.title,
       theme: liveTheme,
       roundNumber: roundIndex + 1,
@@ -770,31 +793,67 @@ export const PlayPanel: React.FC<PlayPanelProps> = ({
           activeWedge?.type === 'FREE_LETTER' ||
           (activeTeam?.score ?? 0) >= pack.vowelCost),
       canToggleStageView: !isInputLocked && showStep !== 'ROUND_SOLVED',
-    }),
-    [
-      activeTeam?.score,
-      activeTeamIndex,
-      activeWedge?.type,
-      currentPuzzle,
-      isInputLocked,
-      isLetterResolving,
-      liveTheme,
-      pack.freeVowels,
-      pack.puzzles.length,
-      pack.title,
-      pack.vowelCost,
-      pack.wedges,
-      requireSpin,
-      revealedLetters,
-      roundIndex,
-      showClue,
-      showStep,
-      solvedByTeamName,
-      stageViewMode,
-      teams,
-      usedLetters,
-    ]
-  );
+      hostMenu: hostMenuState,
+    };
+  }, [
+    activeTeam?.score,
+    activeTeamIndex,
+    activeWedge?.type,
+    currentPuzzle,
+    isDraggingJson,
+    isFullscreen,
+    isHostMenuOpen,
+    isInputLocked,
+    isLetterResolving,
+    liveTheme,
+    loadNotice,
+    pack.freeVowels,
+    pack.puzzles.length,
+    pack.title,
+    pack.vowelCost,
+    pack.wedges,
+    requireSpin,
+    revealedLetters,
+    roundIndex,
+    showClue,
+    showStep,
+    solvedByTeamName,
+    soundEnabled,
+    stageViewMode,
+    teams,
+    teacherPrompt,
+    unrevealedPuzzleLetters.length,
+    usedLetters,
+  ]);
+
+  const hostMenuCallbacks: HostMenuOverlayCallbacks = {
+    onToggleOpen: () => setIsHostMenuOpen((open) => !open),
+    onClose: () => setIsHostMenuOpen(false),
+    onSelectTheme: setLiveTheme,
+    onPreviousRound: () => loadRound(roundIndex - 1),
+    onNextRound: () => loadRound(roundIndex + 1),
+    onAwardSolve: () => {
+      setIsHostMenuOpen(false);
+      awardRoundSolved(500);
+    },
+    onRevealHintLetter: handleRevealHintLetter,
+    onToggleClue: () => setShowClue((visible) => !visible),
+    onToggleStageView: () => {
+      setIsHostMenuOpen(false);
+      handleToggleStageView();
+    },
+    onSelectTeam: handleTeamPodiumClick,
+    onAdjustTeamScore: adjustTeamScore,
+    onResetScores: () => {
+      setTeams((prev) => prev.map((team) => ({ ...team, score: 0 })));
+      setTeacherPrompt('All team scores reset to 0.');
+    },
+    onToggleRequireSpin: () => setRequireSpin((required) => !required),
+    onToggleSound: onToggleSound,
+    onToggleFullscreen: toggleFullscreen,
+    onOpenJsonPicker: () => jsonInputRef.current?.click(),
+    onBackToCreate: onGoToCreate,
+  };
 
   return (
     <div
@@ -835,74 +894,9 @@ export const PlayPanel: React.FC<PlayPanelProps> = ({
           onNextRoundClick={handleNextRoundClick}
           onToggleStageViewClick={handleToggleStageView}
           onStageViewModeChange={handleStageViewModeChange}
+          hostMenuCallbacks={hostMenuCallbacks}
         />
       </div>
-
-      <HostMenuDrawer
-        isOpen={isHostMenuOpen}
-        onToggleOpen={() => setIsHostMenuOpen((open) => !open)}
-        onClose={() => setIsHostMenuOpen(false)}
-        packTitle={pack.title}
-        roundIndex={roundIndex}
-        totalRounds={pack.puzzles.length}
-        currentPuzzle={currentPuzzle}
-        teacherPrompt={teacherPrompt}
-        liveTheme={liveTheme}
-        onSelectTheme={setLiveTheme}
-        showClue={showClue}
-        onToggleClue={() => setShowClue((visible) => !visible)}
-        roundSolved={showStep === 'ROUND_SOLVED'}
-        isSpinning={isInputLocked}
-        remainingHintCount={unrevealedPuzzleLetters.length}
-        onPreviousRound={() => loadRound(roundIndex - 1)}
-        onNextRound={() => loadRound(roundIndex + 1)}
-        onAwardSolve={() => awardRoundSolved(500)}
-        onRevealHintLetter={handleRevealHintLetter}
-        isLettersView={stageViewMode === 'LETTERS_ACTIVE'}
-        onToggleStageView={handleToggleStageView}
-        teams={teams}
-        activeTeamIndex={activeTeamIndex}
-        onSelectTeam={handleTeamPodiumClick}
-        onAdjustTeamScore={adjustTeamScore}
-        onResetScores={() => {
-          setTeams((prev) => prev.map((team) => ({ ...team, score: 0 })));
-          setTeacherPrompt('All team scores reset to 0.');
-        }}
-        requireSpin={requireSpin}
-        onToggleRequireSpin={() => setRequireSpin((required) => !required)}
-        soundEnabled={soundEnabled}
-        onToggleSound={onToggleSound}
-        isFullscreen={isFullscreen}
-        onToggleFullscreen={toggleFullscreen}
-        onOpenJsonPicker={() => jsonInputRef.current?.click()}
-        onBackToCreate={onGoToCreate}
-      />
-
-      {isDraggingJson && (
-        <div className="pointer-events-none absolute inset-0 z-50 flex items-center justify-center bg-slate-950/70 p-6 backdrop-blur-[2px]">
-          <div className="rounded-2xl border-2 border-dashed border-amber-300 bg-amber-400/10 px-8 py-6 text-center text-sm font-semibold text-amber-200 shadow-2xl">
-            Drop your classroom .json settings file to load it onto the TV stage!
-          </div>
-        </div>
-      )}
-
-      {loadNotice !== null && (
-        <div
-          role="status"
-          className={`absolute bottom-4 left-1/2 z-50 flex max-w-[calc(100vw-2rem)] -translate-x-1/2 items-center gap-2 rounded-xl border px-4 py-2.5 text-xs font-semibold shadow-2xl ${
-            loadNotice.type === 'ok'
-              ? 'border-emerald-700/60 bg-emerald-950/90 text-emerald-200'
-              : 'border-rose-700/60 bg-rose-950/90 text-rose-200'
-          }`}
-        >
-          {loadNotice.type === 'ok' ? (
-            <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-400" />
-          ) : (
-            <AlertCircle className="h-4 w-4 shrink-0 text-rose-400" />
-          )}
-          <span>{loadNotice.text}</span>
-        </div>
-      )}
     </div>
   );
 };
