@@ -159,6 +159,32 @@ class KidsShowSoundEngine {
     });
   }
 
+  public playAnswerRevealed() {
+    const ctx = this.getContext();
+    if (!ctx) return;
+
+    // Gentle neutral reveal chime (C5 -> E5 -> G5) for "Reveal Answer (No Pts)".
+    // Soft sine notes at low volume — intentionally NOT a celebratory fanfare.
+    const now = ctx.currentTime;
+    const notes = [523.25, 659.25, 783.99];
+    notes.forEach((freq, i) => {
+      const start = now + i * 0.14;
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(freq, start);
+
+      gain.gain.setValueAtTime(0.001, start);
+      gain.gain.linearRampToValueAtTime(0.09, start + 0.03);
+      gain.gain.exponentialRampToValueAtTime(0.001, start + 0.5);
+
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(start);
+      osc.stop(start + 0.52);
+    });
+  }
+
   public playSwingWhoosh(direction: 'to-letters' | 'to-wheel' = 'to-letters') {
     const ctx = this.getContext();
     if (!ctx) return;

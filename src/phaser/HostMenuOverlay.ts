@@ -35,6 +35,9 @@ export interface HostMenuOverlayState {
   isFullscreen: boolean;
   isDraggingJson: boolean;
   loadNotice: HostMenuLoadNotice | null;
+  isSpinning?: boolean;
+  isSplitScreen?: boolean;
+  tvConnected?: boolean;
 }
 
 export interface HostMenuOverlayCallbacks {
@@ -55,6 +58,11 @@ export interface HostMenuOverlayCallbacks {
   onToggleFullscreen: () => void;
   onOpenJsonPicker: () => void;
   onBackToCreate: () => void;
+  onIncorrectGuess?: () => void;
+  onRevealAnswer?: () => void;
+  onToggleSplitScreen?: () => void;
+  onOpenTvTab?: () => void;
+  onCopyTvUrl?: () => void;
 }
 
 type TextStyle = Phaser.Types.GameObjects.Text.TextStyle;
@@ -226,6 +234,17 @@ export class HostMenuOverlay {
     this.toastDismissedKey = '';
     this.state = { ...this.state, loadNotice: notice };
     this.renderToast();
+  }
+
+  public setCornerButtonVisible(visible: boolean) {
+    if (this.destroyed || !this.cornerButton) return;
+    this.cornerButton.setVisible(visible);
+    if (!visible) {
+      this.cornerTooltip?.setVisible(false);
+    }
+    this.cornerButton.list.forEach((child) => {
+      if (child.input) child.input.enabled = visible;
+    });
   }
 
   public destroy() {
@@ -746,7 +765,6 @@ export class HostMenuOverlay {
   private buildLeftColumn(container: Phaser.GameObjects.Container) {
     const left = -452;
     const width = 440;
-    const center = left + width / 2;
     const state = this.state;
 
     const answerBg = this.scene.add.graphics();
@@ -865,31 +883,48 @@ export class HostMenuOverlay {
       border: 0xa5b4fc,
       fontSize: 11,
     });
-    this.addButton(container, center, 44, width, 36, 'Award Solve (+500)', {
+    this.addButton(container, leftButtonX, 44, halfW, 36, '✓ Correctly Guessed (+500)', {
       onClick: () => this.callbacks.onAwardSolve(),
       disabled: state.roundSolved,
       fill: 0x10b981,
       border: 0x6ee7b7,
       textColor: '#062F25',
-      fontSize: 13,
+      fontSize: 11,
+      fontFamily: FONT_DISPLAY,
+    });
+    this.addButton(container, rightButtonX, 44, halfW, 36, '✕ Incorrect Guess (-200)', {
+      onClick: () => this.callbacks.onIncorrectGuess?.(),
+      disabled: state.roundSolved || Boolean(state.isSpinning) || state.isInputLocked,
+      fill: 0xe11d48,
+      border: 0xfda4af,
+      textColor: '#FFF1F2',
+      fontSize: 11,
       fontFamily: FONT_DISPLAY,
     });
     this.addButton(
       container,
-      center,
+      leftButtonX,
       88,
-      width,
+      halfW,
       36,
-      `Reveal 1 Hint Letter (${state.remainingHintCount} left)`,
+      `Hint Letter (${state.remainingHintCount} left)`,
       {
         onClick: () => this.callbacks.onRevealHintLetter(),
         disabled: state.roundSolved || state.remainingHintCount === 0,
         fill: 0x0369a1,
         border: 0x38bdf8,
         textColor: '#E0F2FE',
-        fontSize: 12,
+        fontSize: 11,
       }
     );
+    this.addButton(container, rightButtonX, 88, halfW, 36, 'Reveal Answer (No Pts)', {
+      onClick: () => this.callbacks.onRevealAnswer?.(),
+      disabled: state.roundSolved,
+      fill: 0x92400e,
+      border: 0xfbbf24,
+      textColor: '#FEF3C7',
+      fontSize: 11,
+    });
     const viewDisabled = state.isInputLocked || state.roundSolved;
     this.addButton(
       container,
@@ -997,7 +1032,7 @@ export class HostMenuOverlay {
       this.addTextTo(
         container,
         center,
-        -138,
+        -80,
         'No teams loaded.',
         {
           fontFamily: FONT_BODY,
@@ -1012,12 +1047,12 @@ export class HostMenuOverlay {
 
     teams.forEach((team, index) => {
       const active = index === state.activeTeamIndex;
-      const row = this.scene.add.container(center, -138 + index * 48);
+      const row = this.scene.add.container(center, -146 + index * 40);
       const rowBg = this.scene.add.graphics();
       rowBg.fillStyle(active ? 0x1e293b : 0x0f172a, 0.96);
-      rowBg.fillRoundedRect(-220, -20, 440, 40, 10);
+      rowBg.fillRoundedRect(-220, -17, 440, 34, 9);
       rowBg.lineStyle(active ? 2.5 : 1.5, active ? 0xfacc15 : 0x334155, 1);
-      rowBg.strokeRoundedRect(-220, -20, 440, 40, 10);
+      rowBg.strokeRoundedRect(-220, -17, 440, 34, 9);
       row.add(rowBg);
 
       const dot = this.scene.add.circle(-202, 0, 7, hexToNum(team.color), 1);
@@ -1064,7 +1099,7 @@ export class HostMenuOverlay {
         );
       }
 
-      const selectHit = this.scene.add.rectangle(-96, 0, 248, 40, 0xffffff, 0.001);
+      const selectHit = this.scene.add.rectangle(-96, 0, 248, 34, 0xffffff, 0.001);
       selectHit.setInteractive({ useHandCursor: true });
       selectHit.on('pointerover', ((_pointer, event) => {
         event?.stopPropagation?.();
@@ -1118,7 +1153,7 @@ export class HostMenuOverlay {
       );
       this.fitTextToBox(score, 64, 22);
 
-      this.addButton(row, 136, 0, 52, 28, '-100', {
+      this.addButton(row, 136, 0, 52, 24, '-100', {
         onClick: () => this.callbacks.onAdjustTeamScore(index, -100),
         fill: 0x334155,
         border: 0x64748b,
@@ -1127,7 +1162,7 @@ export class HostMenuOverlay {
         fontFamily: FONT_MONO,
         radius: 7,
       });
-      this.addButton(row, 194, 0, 52, 28, '+100', {
+      this.addButton(row, 194, 0, 52, 24, '+100', {
         onClick: () => this.callbacks.onAdjustTeamScore(index, 100),
         fill: 0x334155,
         border: 0x64748b,
@@ -1142,7 +1177,69 @@ export class HostMenuOverlay {
     this.addTextTo(
       container,
       left,
-      48,
+      14,
+      'PRESENTER & DUAL-SCREEN',
+      {
+        fontFamily: FONT_BODY,
+        fontSize: '11px',
+        fontStyle: 'bold',
+        color: '#CBD5E1',
+      },
+      0,
+      0.5
+    );
+    this.addTextTo(
+      container,
+      left + width,
+      14,
+      state.tvConnected ? '● TV Connected' : '○ Single Screen',
+      {
+        fontFamily: FONT_BODY,
+        fontSize: '11px',
+        fontStyle: 'bold',
+        color: state.tvConnected ? '#4ADE80' : '#94A3B8',
+        align: 'right',
+      },
+      1,
+      0.5
+    );
+    this.addButton(
+      container,
+      left + 76,
+      42,
+      152,
+      32,
+      state.isSplitScreen ? 'Exit Split-Screen' : 'Split-Screen Mode',
+      {
+        onClick: () => this.callbacks.onToggleSplitScreen?.(),
+        fill: 0x4f46e5,
+        border: 0xa5b4fc,
+        textColor: '#FFFFFF',
+        fontSize: 10,
+        radius: 9,
+      }
+    );
+    this.addButton(container, left + 152 + 8 + 68, 42, 136, 32, 'Open TV Screen ↗', {
+      onClick: () => this.callbacks.onOpenTvTab?.(),
+      fill: 0x0f766e,
+      border: 0x5eead4,
+      textColor: '#CCFBF1',
+      fontSize: 10,
+      radius: 9,
+    });
+    this.addButton(container, left + 152 + 8 + 136 + 8 + 68, 42, 136, 32, 'Copy TV Link', {
+      onClick: () => this.callbacks.onCopyTvUrl?.(),
+      fill: 0x334155,
+      border: 0x64748b,
+      textColor: '#F8FAFC',
+      fontSize: 10,
+      radius: 9,
+    });
+
+    this.addTextTo(
+      container,
+      left,
+      78,
       'SETTINGS & AUDIO',
       {
         fontFamily: FONT_BODY,
@@ -1155,9 +1252,9 @@ export class HostMenuOverlay {
     );
     this.addButton(
       container,
-      center,
-      78,
-      width,
+      left + 72,
+      104,
+      144,
       32,
       `Require Spin: ${state.requireSpin ? 'ON' : 'OFF'}`,
       {
@@ -1165,45 +1262,45 @@ export class HostMenuOverlay {
         fill: state.requireSpin ? 0x453512 : 0x1e293b,
         border: state.requireSpin ? 0xfacc15 : 0x475569,
         textColor: state.requireSpin ? '#FDE68A' : '#E2E8F0',
-        fontSize: 11,
+        fontSize: 10,
         active: state.requireSpin,
         radius: 9,
       }
     );
     this.addButton(
       container,
-      119,
-      116,
-      214,
-      34,
+      left + 144 + 8 + 70,
+      104,
+      140,
+      32,
       `Sound: ${state.soundEnabled ? 'ON' : 'OFF'}`,
       {
         onClick: () => this.callbacks.onToggleSound(),
         fill: 0x334155,
         border: 0x64748b,
-        fontSize: 11,
+        fontSize: 10,
         radius: 9,
       }
     );
     this.addButton(
       container,
-      345,
-      116,
-      214,
-      34,
+      left + 144 + 8 + 140 + 8 + 70,
+      104,
+      140,
+      32,
       state.isFullscreen ? 'Exit Fullscreen' : 'Fullscreen TV',
       {
         onClick: () => this.callbacks.onToggleFullscreen(),
         fill: 0x334155,
         border: 0x64748b,
-        fontSize: 11,
+        fontSize: 10,
         radius: 9,
       }
     );
     const shortcuts = this.addTextTo(
       container,
       center,
-      151,
+      134,
       'Space Spin · A-Z Letter · Tab Swap · M/Esc Menu',
       {
         fontFamily: FONT_MONO,
@@ -1219,7 +1316,7 @@ export class HostMenuOverlay {
     this.addTextTo(
       container,
       left,
-      177,
+      162,
       'PACK & NAVIGATION',
       {
         fontFamily: FONT_BODY,
@@ -1230,7 +1327,7 @@ export class HostMenuOverlay {
       0,
       0.5
     );
-    this.addButton(container, center, 207, width, 36, 'Load .json Settings Pack', {
+    this.addButton(container, center, 192, width, 34, 'Load .json Settings Pack', {
       onClick: () => this.callbacks.onOpenJsonPicker(),
       fill: 0x4f46e5,
       border: 0xa5b4fc,
@@ -1241,7 +1338,7 @@ export class HostMenuOverlay {
     const caption = this.addTextTo(
       container,
       center,
-      239,
+      222,
       'Or drag & drop a .json pack onto the TV stage',
       {
         fontFamily: FONT_BODY,
@@ -1253,7 +1350,7 @@ export class HostMenuOverlay {
       0.5
     );
     this.fitTextToBox(caption, 420, 18);
-    this.addButton(container, center, 267, width, 34, '← Back to Create Mode', {
+    this.addButton(container, center, 254, width, 34, '← Back to Create Mode', {
       onClick: () => this.callbacks.onBackToCreate(),
       fill: 0x334155,
       border: 0x64748b,

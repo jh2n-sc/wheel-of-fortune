@@ -42,6 +42,8 @@ export interface StageStatePayload {
   canPickVowel?: boolean;
   canToggleStageView?: boolean;
   hostMenu?: HostMenuOverlayState;
+  hideHostMenuButton?: boolean;
+  roundRevealOnly?: boolean;
 }
 
 export interface SceneCallbacks {
@@ -54,6 +56,7 @@ export interface SceneCallbacks {
   onToggleStageViewClick?: () => void;
   onStageViewModeChange?: (mode: StageViewMode) => void;
   hostMenuCallbacks?: HostMenuOverlayCallbacks;
+  hideHostMenuButton?: boolean;
 }
 
 interface TileEntry {
@@ -240,7 +243,8 @@ export class ClassroomWheelScene extends Phaser.Scene {
     });
 
     // Native Phaser Teacher Host Menu overlay (corner button, modal, drag-drop, toast)
-    if (this.callbacks.hostMenuCallbacks) {
+    // Skipped entirely on projected TV / split-screen TV panes (hideHostMenuButton).
+    if (this.callbacks.hostMenuCallbacks && !this.callbacks.hideHostMenuButton) {
       this.hostMenuOverlay = new HostMenuOverlay(this, this.callbacks.hostMenuCallbacks);
     }
     this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => {
@@ -338,7 +342,12 @@ export class ClassroomWheelScene extends Phaser.Scene {
 
   public triggerSpin() {
     if (!this.isSceneReady || this.isSpinning || this.currentWedges.length === 0) return;
-    if (this.stageViewMode !== 'WHEEL_ACTIVE' || this.state?.roundSolved) return;
+    if (this.state?.roundSolved) return;
+    if (this.stageViewMode !== 'WHEEL_ACTIVE') {
+      // Remote CMD_SPIN resilience: swing back to the roulette first so the
+      // spin never silently drops while the TV sits on LETTERS_ACTIVE.
+      this.swingToWheel(true);
+    }
     this.isSpinning = true;
     this.wheelVelocity = 17 + Math.random() * 10;
     const sliceDeg = 360 / this.currentWedges.length;
@@ -804,6 +813,64 @@ export class ClassroomWheelScene extends Phaser.Scene {
     this.celebrateMascot(true);
   }
 
+  // World-space popup anchor above a team podium, matching rebuildTeamPodiums layout.
+  private getPodiumWorldPos(teamIndex: number): { x: number; y: number } {
+    const teams = this.state?.teams ?? [];
+    const count = Math.max(1, teams.length);
+    const totalSpan = 1180;
+    const gap = 22;
+    const cardW = Math.min(290, Math.floor((totalSpan - gap * (count - 1)) / count));
+    const rowWidth = count * cardW + (count - 1) * gap;
+    const clampedIdx = Math.max(0, Math.min(teamIndex, count - 1));
+    const localX = -rowWidth / 2 + clampedIdx * (cardW + gap) + cardW / 2;
+    const pc = this.podiumsContainer;
+    if (!pc) {
+      return { x: 640 + localX, y: 652 - 52 };
+    }
+    return {
+      x: pc.x + localX * pc.scaleX,
+      y: pc.y - 52 * pc.scaleY,
+    };
+  }
+
+  public showScoreBurst(teamIndex: number, delta: number) {
+    if (!this.isSceneReady || delta === 0) return;
+    const { x: popX, y: popY } = this.getPodiumWorldPos(teamIndex);
+    const floatTxt = this.addText(popX, popY, delta > 0 ? `+${delta}!` : `${delta}!`, {
+      fontFamily: 'Fredoka, system-ui, sans-serif',
+      fontSize: '30px',
+      fontStyle: 'bold',
+      color: delta > 0 ? '#4ADE80' : '#FB7185',
+      stroke: '#0F172A',
+      strokeThickness: 5,
+    })
+      .setOrigin(0.5)
+      .setDepth(32);
+
+    this.tweens.add({
+      targets: floatTxt,
+      y: popY - 70,
+      alpha: 0,
+      duration: 1150,
+      ease: 'Quad.easeOut',
+      onComplete: () => floatTxt.destroy(),
+    });
+  }
+
+  public triggerSympathizeAndDeduct(
+    teamIndex: number,
+    penalty: number,
+    headline: string,
+    subtitle: string
+  ) {
+    if (!this.isSceneReady) return;
+    this.sympathizeMascot();
+    if (penalty > 0) {
+      this.showScoreBurst(teamIndex, -Math.abs(penalty));
+    }
+    this.showCalloutBanner(headline, subtitle, '#E11D48', '#FFFFFF');
+  }
+
   private applyState(
     next: StageStatePayload,
     forceRebuild: boolean,
@@ -870,14 +937,12 @@ export class ClassroomWheelScene extends Phaser.Scene {
     this.rebuildTeamPodiums(next);
 
     // 7. Stage view transitions: solve freezes the stage, new rounds reset to the wheel
-    if (prev) {
-      const solvedNow = next.roundSolved && !prev.roundSolved;
-      const unsolvedNow = !next.roundSolved && prev.roundSolved;
-      if (solvedNow) {
-        this.settleForRoundSolved();
-      } else if (unsolvedNow || puzzleChanged) {
-        this.swingToWheel(true);
-      }
+    const solvedNow = next.roundSolved && !prev?.roundSolved;
+    const unsolvedNow = Boolean(prev && !next.roundSolved && prev.roundSolved);
+    if (solvedNow) {
+      this.settleForRoundSolved();
+    } else if (prev && (unsolvedNow || puzzleChanged)) {
+      this.swingToWheel(true);
     }
 
     // 8. Victory banner state
@@ -893,9 +958,20 @@ export class ClassroomWheelScene extends Phaser.Scene {
     this.syncStageCues();
 
     // 10. Native Phaser Host Menu overlay state sync
-    this.isHostMenuOpen = Boolean(next.hostMenu?.isOpen);
-    if (next.hostMenu) {
-      this.hostMenuOverlay?.sync(next.hostMenu);
+    const hideMenu = Boolean(this.callbacks.hideHostMenuButton || next.hideHostMenuButton);
+    if (hideMenu) {
+      // Projected TV / split-screen TV pane: never show the host menu button or modal.
+      this.isHostMenuOpen = false;
+      this.hostMenuOverlay?.setCornerButtonVisible(false);
+      if (next.hostMenu) {
+        this.hostMenuOverlay?.sync({ ...next.hostMenu, isOpen: false, isDraggingJson: false });
+      }
+    } else {
+      this.hostMenuOverlay?.setCornerButtonVisible(true);
+      this.isHostMenuOpen = Boolean(next.hostMenu?.isOpen);
+      if (next.hostMenu) {
+        this.hostMenuOverlay?.sync(next.hostMenu);
+      }
     }
   }
 
@@ -2067,6 +2143,9 @@ export class ClassroomWheelScene extends Phaser.Scene {
     if (!this.victoryContainer) return;
     this.victoryContainer.removeAll(true);
 
+    const revealOnly = Boolean(state.roundRevealOnly);
+    const hideMenu = Boolean(this.callbacks.hideHostMenuButton || state.hideHostMenuButton);
+
     const w = 780;
     const h = 260;
     const bg = this.add.graphics();
@@ -2074,18 +2153,20 @@ export class ClassroomWheelScene extends Phaser.Scene {
     bg.fillRoundedRect(-w / 2 + 6, -h / 2 + 8, w, h, 28);
     bg.fillStyle(0x1e293b, 0.96);
     bg.fillRoundedRect(-w / 2, -h / 2, w, h, 28);
-    bg.lineStyle(7, 0xfacc15, 1);
+    bg.lineStyle(7, revealOnly ? 0x38bdf8 : 0xfacc15, 1);
     bg.strokeRoundedRect(-w / 2, -h / 2, w, h, 28);
 
-    const winnerLine = state.solvedByTeamName
-      ? `HOORAY, ${state.solvedByTeamName.toUpperCase()}!`
-      : 'PUZZLE SOLVED!';
+    const winnerLine = revealOnly
+      ? 'ANSWER REVEALED!'
+      : state.solvedByTeamName
+        ? `HOORAY, ${state.solvedByTeamName.toUpperCase()}!`
+        : 'PUZZLE SOLVED!';
 
     const title = this.addText(0, -92, winnerLine, {
       fontFamily: 'Fredoka, system-ui, sans-serif',
       fontSize: '40px',
       fontStyle: 'bold',
-      color: '#FACC15',
+      color: revealOnly ? '#FDE68A' : '#FACC15',
     }).setOrigin(0.5);
 
     const phrase = this.addText(0, -36, state.puzzle.phrase, {
@@ -2097,14 +2178,21 @@ export class ClassroomWheelScene extends Phaser.Scene {
       align: 'center',
     }).setOrigin(0.5);
 
-    const sub = this.addText(0, 8, 'Awesome teamwork! Ready for the next round?', {
+    const subLine = hideMenu
+      ? 'Waiting for host...'
+      : revealOnly
+        ? 'Great try, everyone! Ready for the next round?'
+        : 'Awesome teamwork! Ready for the next round?';
+    const sub = this.addText(0, 8, subLine, {
       fontFamily: '"Plus Jakarta Sans", system-ui, sans-serif',
       fontSize: '17px',
       fontStyle: 'bold',
-      color: '#86EFAC',
+      color: revealOnly ? '#BAE6FD' : '#86EFAC',
     }).setOrigin(0.5);
 
-    // Interactive NEXT ROUND / PLAY AGAIN button (emerald + gold cartoon styling)
+    // Interactive NEXT ROUND / PLAY AGAIN button (emerald + gold cartoon styling).
+    // Hidden on projected TV / split-screen TV panes so the display stays clean.
+    const showNextButton = !hideMenu;
     const isFinalRound = state.roundNumber >= state.totalRounds;
     const btnLabel = isFinalRound ? 'PLAY AGAIN ↻' : 'NEXT ROUND →';
     const btnW = 320;
@@ -2146,6 +2234,10 @@ export class ClassroomWheelScene extends Phaser.Scene {
       this.callbacks.onNextRoundClick?.();
     });
     btn.add([btnBg, btnText, btnHit]);
+    if (!showNextButton) {
+      btn.setVisible(false);
+      if (btnHit.input) btnHit.input.enabled = false;
+    }
 
     this.victoryContainer.add([bg, title, phrase, sub, btn]);
     this.victoryContainer.setScale(0.4).setAlpha(0);
@@ -2158,7 +2250,10 @@ export class ClassroomWheelScene extends Phaser.Scene {
       ease: 'Back.easeOut',
     });
 
-    this.launchVictoryConfetti();
+    // No celebration blast when the answer was revealed without points.
+    if (!revealOnly) {
+      this.launchVictoryConfetti();
+    }
   }
 
   private burstStarsAt(x: number, y: number, count: number) {

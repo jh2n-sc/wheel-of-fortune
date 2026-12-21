@@ -23,10 +23,19 @@ export interface PhaserStageHandle {
   launchVictoryConfetti: () => void;
   setDraggingJson: (dragging: boolean) => void;
   showToast: (notice: HostMenuLoadNotice | null) => void;
+  triggerSympathizeAndDeduct: (
+    teamIndex: number,
+    penalty: number,
+    headline: string,
+    subtitle: string
+  ) => void;
+  showScoreBurst: (teamIndex: number, delta: number) => void;
 }
 
 export interface PhaserStageProps {
   stageState: StageStatePayload;
+  hideHostMenuButton?: boolean;
+  onReady?: () => void;
   onSpinComplete: (wedge: WheelWedgeConfig) => void;
   onWheelHubClick: () => void;
   onLetterClick: (letter: string) => void;
@@ -41,6 +50,8 @@ export const PhaserStage = React.forwardRef<PhaserStageHandle, PhaserStageProps>
   (
     {
       stageState,
+      hideHostMenuButton = false,
+      onReady,
       onSpinComplete,
       onWheelHubClick,
       onLetterClick,
@@ -65,6 +76,7 @@ export const PhaserStage = React.forwardRef<PhaserStageHandle, PhaserStageProps>
     const onStageViewModeChangeRef = useRef(onStageViewModeChange);
     const hostMenuCallbacksRef = useRef(hostMenuCallbacks);
     const latestStateRef = useRef(stageState);
+    const onReadyRef = useRef(onReady);
 
     onSpinCompleteRef.current = onSpinComplete;
     onWheelHubClickRef.current = onWheelHubClick;
@@ -75,6 +87,7 @@ export const PhaserStage = React.forwardRef<PhaserStageHandle, PhaserStageProps>
     onStageViewModeChangeRef.current = onStageViewModeChange;
     hostMenuCallbacksRef.current = hostMenuCallbacks;
     latestStateRef.current = stageState;
+    onReadyRef.current = onReady;
 
     useImperativeHandle(ref, () => ({
       triggerSpin: () => sceneRef.current?.triggerSpin(),
@@ -88,6 +101,10 @@ export const PhaserStage = React.forwardRef<PhaserStageHandle, PhaserStageProps>
       launchVictoryConfetti: () => sceneRef.current?.launchVictoryConfetti(),
       setDraggingJson: (dragging) => sceneRef.current?.setDraggingJson(dragging),
       showToast: (notice) => sceneRef.current?.showToast(notice),
+      triggerSympathizeAndDeduct: (teamIndex, penalty, headline, subtitle) =>
+        sceneRef.current?.triggerSympathizeAndDeduct(teamIndex, penalty, headline, subtitle),
+      showScoreBurst: (teamIndex, delta) =>
+        sceneRef.current?.showScoreBurst(teamIndex, delta),
     }));
 
     useEffect(() => {
@@ -102,6 +119,7 @@ export const PhaserStage = React.forwardRef<PhaserStageHandle, PhaserStageProps>
         onNextRoundClick: () => onNextRoundClickRef.current(),
         onToggleStageViewClick: () => onToggleStageViewClickRef.current(),
         onStageViewModeChange: (mode) => onStageViewModeChangeRef.current(mode),
+        hideHostMenuButton,
         hostMenuCallbacks: {
           onToggleOpen: () => hostMenuCallbacksRef.current.onToggleOpen(),
           onClose: () => hostMenuCallbacksRef.current.onClose(),
@@ -123,9 +141,15 @@ export const PhaserStage = React.forwardRef<PhaserStageHandle, PhaserStageProps>
           onToggleFullscreen: () => hostMenuCallbacksRef.current.onToggleFullscreen(),
           onOpenJsonPicker: () => hostMenuCallbacksRef.current.onOpenJsonPicker(),
           onBackToCreate: () => hostMenuCallbacksRef.current.onBackToCreate(),
+          onIncorrectGuess: () => hostMenuCallbacksRef.current.onIncorrectGuess?.(),
+          onRevealAnswer: () => hostMenuCallbacksRef.current.onRevealAnswer?.(),
+          onToggleSplitScreen: () => hostMenuCallbacksRef.current.onToggleSplitScreen?.(),
+          onOpenTvTab: () => hostMenuCallbacksRef.current.onOpenTvTab?.(),
+          onCopyTvUrl: () => hostMenuCallbacksRef.current.onCopyTvUrl?.(),
         },
         onReady: () => {
           scene.syncState(latestStateRef.current);
+          onReadyRef.current?.();
         },
       });
       sceneRef.current = scene;
@@ -165,7 +189,7 @@ export const PhaserStage = React.forwardRef<PhaserStageHandle, PhaserStageProps>
         game.destroy(true);
         gameRef.current = null;
       };
-    }, []);
+    }, [hideHostMenuButton]);
 
     useEffect(() => {
       sceneRef.current?.syncState(stageState);

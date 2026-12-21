@@ -16,7 +16,25 @@ import {
   HostMenuOverlayState,
 } from '../phaser/HostMenuOverlay';
 import { PhaserStage, PhaserStageHandle } from './PhaserStage';
+import { HostConsoleStage } from './HostConsoleStage';
+import type {
+  HostConsoleCallbacks,
+  HostConsoleStageHandle,
+  HostConsoleState,
+} from './HostConsoleStage';
 import { soundEngine } from '../utils/sound';
+import {
+  buildTvScreenUrl,
+  createCommandId,
+  createPresenterSyncBridge,
+} from '../utils/presenterSync';
+import type {
+  PresenterEffect,
+  PresenterSyncBridge,
+  PresenterSyncMessage,
+  PresenterViewMode,
+  SyncedGameSnapshot,
+} from '../utils/presenterSync';
 
 interface PlayPanelProps {
   pack: GamePack;
@@ -24,6 +42,7 @@ interface PlayPanelProps {
   onGoToCreate: () => void;
   soundEnabled: boolean;
   onToggleSound: () => void;
+  initialPresenterMode?: 'single' | 'tv' | 'host';
 }
 
 type ShowStep = 'READY_TO_SPIN' | 'SPINNING' | 'PICK_LETTER' | 'ROUND_SOLVED';
@@ -34,19 +53,40 @@ function getInitialRevealed(phrase: string, autoRevealFirst: boolean): string[] 
   return firstLetter ? [firstLetter] : [];
 }
 
+function computePackSignature(pack: GamePack): string {
+  return `${pack.title}|${pack.theme}|${pack.puzzles.map((p) => p.phrase).join(',')}|${pack.teams
+    .map((t) => t.name)
+    .join(',')}`;
+}
+
 export const PlayPanel: React.FC<PlayPanelProps> = ({
   pack,
   onLoadPack,
   onGoToCreate,
   soundEnabled,
   onToggleSound,
+  initialPresenterMode = 'single',
 }) => {
   const stageRef = useRef<PhaserStageHandle | null>(null);
+  const consoleRef = useRef<HostConsoleStageHandle | null>(null);
   const fullscreenContainerRef = useRef<HTMLDivElement | null>(null);
   const jsonInputRef = useRef<HTMLInputElement | null>(null);
+  const tvLinkRef = useRef<HTMLAnchorElement | null>(null);
   const pendingSwingTimerRef = useRef<number | null>(null);
   const loadNoticeTimerRef = useRef<number | null>(null);
+  const preSplitModeRef = useRef<'single' | 'host'>(
+    initialPresenterMode === 'host' ? 'host' : 'single'
+  );
+  const syncBridgeRef = useRef<PresenterSyncBridge | null>(null);
+  const revisionRef = useRef(0);
+  const lastTvSeenRef = useRef(0);
+  const pendingRemoteSpinIdRef = useRef<string | null>(null);
+  const soloSpinTimerRef = useRef<number | null>(null);
+  const remoteSpinTimeoutRef = useRef<number | null>(null);
+  const handleSpinCompleteRef = useRef<(wedge: WheelWedgeConfig) => void>(() => {});
+  const syncMessageHandlerRef = useRef<(msg: PresenterSyncMessage) => void>(() => {});
 
+  const [presenterMode, setPresenterMode] = useState<PresenterViewMode>(initialPresenterMode);
   const [roundIndex, setRoundIndex] = useState(0);
   const [teams, setTeams] = useState<StageTeamState[]>(() =>
     pack.teams.map((t) => ({ ...t, score: 0 }))
@@ -64,6 +104,7 @@ export const PlayPanel: React.FC<PlayPanelProps> = ({
   );
   const [showClue, setShowClue] = useState<boolean>(pack.showClueByDefault);
   const [solvedByTeamName, setSolvedByTeamName] = useState<string | undefined>(undefined);
+  const [roundRevealOnly, setRoundRevealOnly] = useState(false);
   const [teacherPrompt, setTeacherPrompt] = useState<string>(
     'Press Spin Wheel (or Space) to start the round!'
   );
@@ -73,14 +114,39 @@ export const PlayPanel: React.FC<PlayPanelProps> = ({
   const [isHostMenuOpen, setIsHostMenuOpen] = useState(false);
   const [stageViewMode, setStageViewMode] = useState<StageViewMode>('WHEEL_ACTIVE');
   const [isLetterResolving, setIsLetterResolving] = useState(false);
+  const [tvConnected, setTvConnected] = useState(false);
+  const [remoteSoundEnabled, setRemoteSoundEnabled] = useState(soundEnabled);
   const [loadNotice, setLoadNotice] = useState<{ type: 'ok' | 'err'; text: string } | null>(
     null
   );
   const [isDraggingJson, setIsDraggingJson] = useState(false);
 
+  // Refs mirroring the latest render values so async callbacks (sync bridge
+  // messages, spin timers) never read stale state.
+  const presenterModeRef = useRef(presenterMode);
+  const stageViewModeRef = useRef(stageViewMode);
+  const packRef = useRef(pack);
+  presenterModeRef.current = presenterMode;
+  stageViewModeRef.current = stageViewMode;
+  packRef.current = pack;
+
   const isSwinging =
     stageViewMode === 'SWINGING_TO_LETTERS' || stageViewMode === 'SWINGING_TO_WHEEL';
   const isInputLocked = showStep === 'SPINNING' || isSwinging || isLetterResolving;
+
+  // Audio ownership (zero echo in dual-screen / split-screen): the TV tab
+  // follows the Host's sound toggle, and the Host laptop only makes sound
+  // when no TV tab is connected.
+  const effectiveSoundEnabled = presenterMode === 'tv' ? remoteSoundEnabled : soundEnabled;
+  const localAudioActive =
+    presenterMode === 'tv' ||
+    presenterMode === 'single' ||
+    presenterMode === 'split' ||
+    (presenterMode === 'host' && !tvConnected);
+
+  useEffect(() => {
+    soundEngine.setEnabled(effectiveSoundEnabled && localAudioActive);
+  }, [effectiveSoundEnabled, localAudioActive]);
 
   const clearPendingSwing = useCallback(() => {
     if (pendingSwingTimerRef.current !== null) {
@@ -115,15 +181,57 @@ export const PlayPanel: React.FC<PlayPanelProps> = ({
   }, [clearPendingSwing]);
 
   // Reset match state whenever a new pack object is loaded
-  const packSignature = useMemo(
-    () =>
-      `${pack.title}|${pack.theme}|${pack.puzzles.map((p) => p.phrase).join(',')}|${pack.teams
-        .map((t) => t.name)
-        .join(',')}`,
-    [pack]
-  );
+  const packSignature = useMemo(() => computePackSignature(pack), [pack]);
+
+  // Posts a live effect command to the TV (never from the TV itself).
+  const emitEffect = (effect: PresenterEffect) => {
+    if (presenterModeRef.current === 'tv') return;
+    const bridge = syncBridgeRef.current;
+    if (!bridge) return;
+    bridge.post({
+      type: 'CMD_EFFECT',
+      senderId: bridge.senderId,
+      commandId: createCommandId(),
+      effect,
+    });
+  };
+
+  // Posts the full authoritative snapshot so late-joining / reloading TV tabs
+  // catch up immediately.
+  const broadcastSnapshot = () => {
+    if (presenterModeRef.current === 'tv') return;
+    const bridge = syncBridgeRef.current;
+    if (!bridge) return;
+    revisionRef.current += 1;
+    const snapshot: SyncedGameSnapshot = {
+      pack,
+      liveTheme,
+      roundIndex,
+      teams,
+      activeTeamIndex,
+      usedLetters: Array.from(usedLetters),
+      revealedLetters,
+      activeWedge,
+      showStep,
+      roundSolved: showStep === 'ROUND_SOLVED',
+      roundRevealOnly,
+      solvedByTeamName,
+      showClue,
+      requireSpin,
+      stageViewMode,
+      isSpinning: showStep === 'SPINNING',
+      soundEnabled,
+      teacherPrompt,
+      revision: revisionRef.current,
+      timestamp: Date.now(),
+    };
+    bridge.post({ type: 'SYNC_STATE', senderId: bridge.senderId, snapshot });
+  };
 
   useEffect(() => {
+    // The TV never resets from its local pack prop: remote snapshots own that
+    // state, so applying a remote pack snapshot cannot wipe synced progress.
+    if (presenterModeRef.current === 'tv') return;
     resetStageToWheel();
     const firstPhrase = pack.puzzles[0]?.phrase ?? '';
     const initRev = getInitialRevealed(firstPhrase, pack.autoRevealFirstLetter);
@@ -136,6 +244,7 @@ export const PlayPanel: React.FC<PlayPanelProps> = ({
     setRevealedLetters(initRev);
     setShowClue(pack.showClueByDefault);
     setSolvedByTeamName(undefined);
+    setRoundRevealOnly(false);
     setLiveTheme(pack.theme);
     setTeacherPrompt(
       `${pack.teams[0]?.name ?? 'Team 1'} is up first! Press Space or click Spin Wheel.`
@@ -156,6 +265,14 @@ export const PlayPanel: React.FC<PlayPanelProps> = ({
       if (loadNoticeTimerRef.current !== null) {
         window.clearTimeout(loadNoticeTimerRef.current);
         loadNoticeTimerRef.current = null;
+      }
+      if (soloSpinTimerRef.current !== null) {
+        window.clearTimeout(soloSpinTimerRef.current);
+        soloSpinTimerRef.current = null;
+      }
+      if (remoteSpinTimeoutRef.current !== null) {
+        window.clearTimeout(remoteSpinTimeoutRef.current);
+        remoteSpinTimeoutRef.current = null;
       }
     },
     [clearPendingSwing]
@@ -193,6 +310,7 @@ export const PlayPanel: React.FC<PlayPanelProps> = ({
       setRevealedLetters(initRev);
       setShowClue(pack.showClueByDefault);
       setSolvedByTeamName(undefined);
+      setRoundRevealOnly(false);
       setTeacherPrompt(
         `Round ${clamped + 1}: ${teams[nextTeamIdx]?.name ?? 'Team 1'} spins first!`
       );
@@ -213,25 +331,10 @@ export const PlayPanel: React.FC<PlayPanelProps> = ({
     return nextIdx;
   }, [activeTeamIndex, teams.length]);
 
-  const handleTriggerSpin = useCallback(() => {
-    if (isInputLocked || showStep !== 'READY_TO_SPIN' || stageViewMode !== 'WHEEL_ACTIVE') {
-      return;
-    }
-    clearPendingSwing();
-    setShowStep('SPINNING');
-    setActiveWedge(null);
-    setTeacherPrompt(`${activeTeam?.name ?? 'Team'} is spinning the wheel...`);
-    stageRef.current?.triggerSpin();
-  }, [
-    activeTeam?.name,
-    clearPendingSwing,
-    isInputLocked,
-    showStep,
-    stageViewMode,
-  ]);
-
   const handleSpinComplete = useCallback(
     (wedge: WheelWedgeConfig) => {
+      // The TV never mutates authoritative rules locally.
+      if (presenterModeRef.current === 'tv') return;
       clearPendingSwing();
       setActiveWedge(wedge);
 
@@ -244,6 +347,14 @@ export const PlayPanel: React.FC<PlayPanelProps> = ({
           '#E2E8F0',
           '#0F172A'
         );
+        emitEffect({ kind: 'SYMPATHIZE_MASCOT' });
+        emitEffect({
+          kind: 'CALLOUT',
+          headline: 'SKIP TURN!',
+          subline: 'Next team steps up to the wheel!',
+          bgHex: '#E2E8F0',
+          textHex: '#0F172A',
+        });
         const nextIdx = advanceToNextTeam();
         setShowStep('READY_TO_SPIN');
         setTeacherPrompt(`Skip Turn! Now it's ${teams[nextIdx]?.name ?? 'next team'}'s turn.`);
@@ -264,6 +375,14 @@ export const PlayPanel: React.FC<PlayPanelProps> = ({
           '#334155',
           '#FFFFFF'
         );
+        emitEffect({ kind: 'SYMPATHIZE_MASCOT' });
+        emitEffect({
+          kind: 'CALLOUT',
+          headline: 'OOPS! HALF POINTS!',
+          subline: 'Keep cheering — next team spins!',
+          bgHex: '#334155',
+          textHex: '#FFFFFF',
+        });
         const nextIdx = advanceToNextTeam();
         setShowStep('READY_TO_SPIN');
         setTeacherPrompt(
@@ -284,6 +403,14 @@ export const PlayPanel: React.FC<PlayPanelProps> = ({
           '#0F172A',
           '#F8FAFC'
         );
+        emitEffect({ kind: 'SYMPATHIZE_MASCOT' });
+        emitEffect({
+          kind: 'CALLOUT',
+          headline: 'BANKRUPT!',
+          subline: 'Score resets — next team spins!',
+          bgHex: '#0F172A',
+          textHex: '#F8FAFC',
+        });
         const nextIdx = advanceToNextTeam();
         setShowStep('READY_TO_SPIN');
         setTeacherPrompt(`Bankrupt! ${teams[nextIdx]?.name} is up next.`);
@@ -299,6 +426,14 @@ export const PlayPanel: React.FC<PlayPanelProps> = ({
           '#10B981',
           '#FFFFFF'
         );
+        emitEffect({ kind: 'CELEBRATE_MASCOT', big: false });
+        emitEffect({
+          kind: 'CALLOUT',
+          headline: 'FREE LETTER!',
+          subline: 'Pick any letter — safe even on a miss!',
+          bgHex: '#10B981',
+          textHex: '#FFFFFF',
+        });
         setTeacherPrompt(`Free Letter! Let ${activeTeam?.name} guess any letter safely.`);
       } else if (wedge.type === 'DOUBLE_POINTS') {
         stageRef.current?.celebrateMascot(false);
@@ -308,6 +443,14 @@ export const PlayPanel: React.FC<PlayPanelProps> = ({
           '#FACC15',
           '#0F172A'
         );
+        emitEffect({ kind: 'CELEBRATE_MASCOT', big: false });
+        emitEffect({
+          kind: 'CALLOUT',
+          headline: 'STAR x2 BONUS!',
+          subline: `${wedge.value * 2} points per matching letter!`,
+          bgHex: '#FACC15',
+          textHex: '#0F172A',
+        });
         setTeacherPrompt(`Star x2! Click or type the letter ${activeTeam?.name} shouts out.`);
       } else {
         stageRef.current?.showCallout(
@@ -316,6 +459,13 @@ export const PlayPanel: React.FC<PlayPanelProps> = ({
           wedge.color,
           wedge.textColor
         );
+        emitEffect({
+          kind: 'CALLOUT',
+          headline: `${wedge.value} POINTS!`,
+          subline: `${activeTeam?.name ?? 'Team'}, shout out a letter!`,
+          bgHex: wedge.color,
+          textHex: wedge.textColor,
+        });
         setTeacherPrompt(
           `Landed on ${wedge.value}! Click or type the letter ${activeTeam?.name} calls out.`
         );
@@ -326,7 +476,14 @@ export const PlayPanel: React.FC<PlayPanelProps> = ({
       schedulePendingSwing(
         () => {
           setIsLetterResolving(false);
-          stageRef.current?.swingToLetters();
+          if (stageRef.current) {
+            stageRef.current.swingToLetters();
+          } else {
+            // Host-only console (no local stage): keep the authoritative
+            // view state so the console's Swing button / canSpin stay accurate.
+            setStageViewMode('LETTERS_ACTIVE');
+          }
+          emitEffect({ kind: 'SWING', target: 'LETTERS' });
         },
         prefersReducedMotion() ? 80 : 300
       );
@@ -341,6 +498,7 @@ export const PlayPanel: React.FC<PlayPanelProps> = ({
       teams,
     ]
   );
+  handleSpinCompleteRef.current = handleSpinComplete;
 
   const awardRoundSolved = useCallback(
     (bonusPoints = 500) => {
@@ -365,11 +523,13 @@ export const PlayPanel: React.FC<PlayPanelProps> = ({
         );
       }
 
+      setRoundRevealOnly(false);
       setSolvedByTeamName(activeTeam?.name ?? 'Everyone');
       setShowStep('ROUND_SOLVED');
       setTeacherPrompt(
         `${activeTeam?.name ?? 'Team'} solved "${currentPuzzle.phrase}" (+${bonusPoints} bonus)! Click Next Round when ready.`
       );
+      emitEffect({ kind: 'CORRECT_SOLVE', teamIndex: activeTeamIndex, bonus: bonusPoints });
     },
     [
       activeTeam?.name,
@@ -380,6 +540,108 @@ export const PlayPanel: React.FC<PlayPanelProps> = ({
       uniquePuzzleLetters,
     ]
   );
+
+  const handleIncorrectGuess = useCallback(
+    (penalty = 200) => {
+      if (
+        !currentPuzzle ||
+        showStep === 'ROUND_SOLVED' ||
+        showStep === 'SPINNING' ||
+        isInputLocked
+      ) {
+        return;
+      }
+
+      const prevTeamIdx = activeTeamIndex;
+      const nextIdx =
+        teams.length > 1 ? (activeTeamIndex + 1) % teams.length : activeTeamIndex;
+      const nextTeamName = teams[nextIdx]?.name ?? 'Next Team';
+      const headline = `NOT QUITE! -${penalty} PTS`;
+      const subline = `Turn passes to ${nextTeamName}!`;
+
+      // Deduct the penalty (floored at 0) WITHOUT revealing any puzzle letters.
+      setTeams((prev) =>
+        prev.map((t, i) =>
+          i === prevTeamIdx ? { ...t, score: Math.max(0, t.score - penalty) } : t
+        )
+      );
+
+      clearPendingSwing();
+      setActiveWedge(null);
+      setShowStep('READY_TO_SPIN');
+      setActiveTeamIndex(nextIdx);
+      setIsHostMenuOpen(false);
+      setTeacherPrompt(`Not quite! -${penalty} pts. Turn passes to ${nextTeamName}!`);
+      soundEngine.playWrongGuess();
+      stageRef.current?.triggerSympathizeAndDeduct(prevTeamIdx, penalty, headline, subline);
+      emitEffect({
+        kind: 'WRONG_SOLVE',
+        teamIndex: prevTeamIdx,
+        penalty,
+        nextTeamName,
+        headline,
+        subline,
+      });
+
+      if (stageViewMode === 'LETTERS_ACTIVE') {
+        setIsLetterResolving(true);
+        schedulePendingSwing(
+          () => {
+            setIsLetterResolving(false);
+            if (stageRef.current) {
+              stageRef.current.swingToWheel();
+            } else {
+              // Host-only console: update the authoritative view state directly.
+              setStageViewMode('WHEEL_ACTIVE');
+            }
+            emitEffect({ kind: 'SWING', target: 'WHEEL' });
+          },
+          prefersReducedMotion() ? 120 : 650
+        );
+      }
+    },
+    [
+      activeTeamIndex,
+      clearPendingSwing,
+      currentPuzzle,
+      isInputLocked,
+      prefersReducedMotion,
+      schedulePendingSwing,
+      showStep,
+      stageViewMode,
+      teams,
+    ]
+  );
+
+  const handleRevealAnswerNoPoints = useCallback(() => {
+    if (!currentPuzzle || showStep === 'ROUND_SOLVED') return;
+    clearPendingSwing();
+    setIsLetterResolving(false);
+
+    // Reveal every unique letter with ZERO score change to any team.
+    const allLetters = uniquePuzzleLetters;
+    setRevealedLetters(allLetters);
+    setUsedLetters((prev) => {
+      const next = new Set(prev);
+      allLetters.forEach((l) => next.add(l));
+      return next;
+    });
+
+    setActiveWedge(null);
+    setRoundRevealOnly(true);
+    setSolvedByTeamName(undefined);
+    setShowStep('ROUND_SOLVED');
+    setIsHostMenuOpen(false);
+    setTeacherPrompt(
+      `Answer revealed: "${currentPuzzle.phrase}" (No points awarded). Click Next Round when ready.`
+    );
+    soundEngine.playAnswerRevealed();
+    emitEffect({
+      kind: 'REVEAL_ONLY',
+      headline: 'ANSWER REVEALED!',
+      subline: currentPuzzle.phrase,
+    });
+  }, [clearPendingSwing, currentPuzzle, showStep, uniquePuzzleLetters]);
 
   const handleTeacherPickLetter = useCallback(
     (rawLetter: string) => {
@@ -396,6 +658,13 @@ export const PlayPanel: React.FC<PlayPanelProps> = ({
           '#F59E0B',
           '#0F172A'
         );
+        emitEffect({
+          kind: 'CALLOUT',
+          headline: 'SPIN FIRST!',
+          subline: 'Spin the wheel before picking a consonant!',
+          bgHex: '#F59E0B',
+          textHex: '#0F172A',
+        });
         return;
       }
 
@@ -412,6 +681,13 @@ export const PlayPanel: React.FC<PlayPanelProps> = ({
             '#F97316',
             '#FFFFFF'
           );
+          emitEffect({
+            kind: 'CALLOUT',
+            headline: 'NEED MORE POINTS!',
+            subline: `Vowels cost ${pack.vowelCost} pts!`,
+            bgHex: '#F97316',
+            textHex: '#FFFFFF',
+          });
           return;
         }
         vowelDeduction = pack.vowelCost;
@@ -426,7 +702,13 @@ export const PlayPanel: React.FC<PlayPanelProps> = ({
           schedulePendingSwing(
             () => {
               setIsLetterResolving(false);
-              stageRef.current?.swingToWheel();
+              if (stageRef.current) {
+                stageRef.current.swingToWheel();
+              } else {
+                // Host-only console: update the authoritative view state directly.
+                setStageViewMode('WHEEL_ACTIVE');
+              }
+              emitEffect({ kind: 'SWING', target: 'WHEEL' });
             },
             prefersReducedMotion() ? 120 : 520
           );
@@ -474,12 +756,20 @@ export const PlayPanel: React.FC<PlayPanelProps> = ({
 
         stageRef.current?.celebrateMascot(false);
         const label = occurrences === 1 ? `YES! 1 "${letter}"!` : `YES! ${occurrences} "${letter}"s!`;
-        stageRef.current?.showCallout(
-          label,
-          pointsWon > 0 ? `+${pointsWon} points for ${activeTeam?.name}!` : `Great guess, ${activeTeam?.name}!`,
-          '#10B981',
-          '#FFFFFF'
-        );
+        const subline =
+          pointsWon > 0
+            ? `+${pointsWon} points for ${activeTeam?.name}!`
+            : `Great guess, ${activeTeam?.name}!`;
+        stageRef.current?.showCallout(label, subline, '#10B981', '#FFFFFF');
+        emitEffect({
+          kind: 'REVEAL_LETTERS',
+          letter,
+          matchCount: occurrences,
+          pointsEarned: pointsWon,
+          teamIndex: activeTeamIndex,
+          headline: label,
+          subline,
+        });
 
         setTeacherPrompt(
           `Found ${occurrences} "${letter}"! ${activeTeam?.name} goes again — Spin, guess a vowel, or Solve!`
@@ -500,22 +790,32 @@ export const PlayPanel: React.FC<PlayPanelProps> = ({
         stageRef.current?.sympathizeMascot();
 
         if (activeWedge?.type === 'FREE_LETTER') {
-          stageRef.current?.showCallout(
-            `NO "${letter}"`,
-            `Safe on Free Letter — ${activeTeam?.name} spins again!`,
-            '#3B82F6',
-            '#FFFFFF'
-          );
+          const headline = `NO "${letter}"`;
+          const subline = `Safe on Free Letter — ${activeTeam?.name} spins again!`;
+          stageRef.current?.showCallout(headline, subline, '#3B82F6', '#FFFFFF');
+          emitEffect({
+            kind: 'MISS_LETTER',
+            letter,
+            headline,
+            subline,
+            bgHex: '#3B82F6',
+            textHex: '#FFFFFF',
+          });
           setTeacherPrompt(`No "${letter}", but Free Letter keeps ${activeTeam?.name}'s turn!`);
           finishResolution();
         } else {
           const nextIdx = advanceToNextTeam();
-          stageRef.current?.showCallout(
-            `NO "${letter}"!`,
-            `Good try! Now it's ${teams[nextIdx]?.name ?? 'next team'}'s turn!`,
-            '#F97316',
-            '#FFFFFF'
-          );
+          const headline = `NO "${letter}"!`;
+          const subline = `Good try! Now it's ${teams[nextIdx]?.name ?? 'next team'}'s turn!`;
+          stageRef.current?.showCallout(headline, subline, '#F97316', '#FFFFFF');
+          emitEffect({
+            kind: 'MISS_LETTER',
+            letter,
+            headline,
+            subline,
+            bgHex: '#F97316',
+            textHex: '#FFFFFF',
+          });
           setTeacherPrompt(
             `No "${letter}" on the board. Turn passes to ${teams[nextIdx]?.name ?? 'next team'}.`
           );
@@ -559,9 +859,21 @@ export const PlayPanel: React.FC<PlayPanelProps> = ({
     if (isInputLocked || showStep === 'ROUND_SOLVED') return;
     clearPendingSwing();
     if (stageViewMode === 'WHEEL_ACTIVE') {
-      stageRef.current?.swingToLetters();
+      if (stageRef.current) {
+        stageRef.current.swingToLetters();
+      } else {
+        // Host-only console: update the authoritative view state directly so
+        // the console's isLettersView / canSpin / Swing button stay accurate.
+        setStageViewMode('LETTERS_ACTIVE');
+      }
+      emitEffect({ kind: 'SWING', target: 'LETTERS' });
     } else if (stageViewMode === 'LETTERS_ACTIVE') {
-      stageRef.current?.swingToWheel();
+      if (stageRef.current) {
+        stageRef.current.swingToWheel();
+      } else {
+        setStageViewMode('WHEEL_ACTIVE');
+      }
+      emitEffect({ kind: 'SWING', target: 'WHEEL' });
     }
   }, [clearPendingSwing, isInputLocked, showStep, stageViewMode]);
 
@@ -601,6 +913,14 @@ export const PlayPanel: React.FC<PlayPanelProps> = ({
       '#38BDF8',
       '#0F172A'
     );
+    emitEffect({ kind: 'CELEBRATE_MASCOT', big: false });
+    emitEffect({
+      kind: 'CALLOUT',
+      headline: `HINT LETTER: "${hintLetter}"!`,
+      subline: 'Look closely at the board!',
+      bgHex: '#38BDF8',
+      textHex: '#0F172A',
+    });
 
     if (uniquePuzzleLetters.every((ch) => nextRevealed.includes(ch))) {
       awardRoundSolved(200);
@@ -613,6 +933,12 @@ export const PlayPanel: React.FC<PlayPanelProps> = ({
     setTeams((prev) =>
       prev.map((t, i) => (i === teamIdx ? { ...t, score: Math.max(0, t.score + delta) } : t))
     );
+    // Positive deltas already auto-pop in ClassroomWheelScene.rebuildTeamPodiums;
+    // only negative manual adjustments need an explicit red score burst.
+    if (delta < 0) {
+      stageRef.current?.showScoreBurst(teamIdx, delta);
+      emitEffect({ kind: 'SCORE_BURST', teamIndex: teamIdx, delta });
+    }
   };
 
   const showLoadNotice = useCallback((type: 'ok' | 'err', text: string) => {
@@ -660,9 +986,347 @@ export const PlayPanel: React.FC<PlayPanelProps> = ({
     }
   };
 
+  const handleTriggerSpin = useCallback(() => {
+    if (isInputLocked || showStep !== 'READY_TO_SPIN' || stageViewMode !== 'WHEEL_ACTIVE') {
+      return;
+    }
+    clearPendingSwing();
+    setShowStep('SPINNING');
+    setActiveWedge(null);
+    setTeacherPrompt(`${activeTeam?.name ?? 'Team'} is spinning the wheel...`);
+
+    if (presenterMode === 'host') {
+      // The Host Console has no local ClassroomWheelScene: a connected TV runs
+      // the spin physics, or a solo fallback timer picks a wedge offline.
+      if (tvConnected) {
+        const commandId = createCommandId();
+        pendingRemoteSpinIdRef.current = commandId;
+        const bridge = syncBridgeRef.current;
+        if (bridge) {
+          bridge.post({ type: 'CMD_SPIN', senderId: bridge.senderId, commandId });
+        }
+        if (remoteSpinTimeoutRef.current !== null) {
+          window.clearTimeout(remoteSpinTimeoutRef.current);
+        }
+        // Safety fallback: if the TV never reports a result, pick a wedge so
+        // the console never deadlocks mid-spin.
+        remoteSpinTimeoutRef.current = window.setTimeout(() => {
+          remoteSpinTimeoutRef.current = null;
+          if (pendingRemoteSpinIdRef.current !== commandId) return;
+          pendingRemoteSpinIdRef.current = null;
+          const wedges = packRef.current.wedges;
+          if (wedges.length > 0) {
+            handleSpinCompleteRef.current(
+              wedges[Math.floor(Math.random() * wedges.length)]
+            );
+          } else {
+            setShowStep('READY_TO_SPIN');
+          }
+        }, 12000);
+      } else {
+        if (soloSpinTimerRef.current !== null) {
+          window.clearTimeout(soloSpinTimerRef.current);
+        }
+        soloSpinTimerRef.current = window.setTimeout(() => {
+          soloSpinTimerRef.current = null;
+          const wedges = packRef.current.wedges;
+          if (wedges.length > 0) {
+            handleSpinCompleteRef.current(
+              wedges[Math.floor(Math.random() * wedges.length)]
+            );
+          } else {
+            setShowStep('READY_TO_SPIN');
+          }
+        }, 900);
+      }
+      return;
+    }
+
+    stageRef.current?.triggerSpin();
+  }, [
+    activeTeam?.name,
+    clearPendingSwing,
+    isInputLocked,
+    presenterMode,
+    showStep,
+    stageViewMode,
+    tvConnected,
+  ]);
+
+  // TV-side spin completion: report the landed wedge back to the Host without
+  // mutating any authoritative rules locally.
+  const handleTvSpinComplete = useCallback((wedge: WheelWedgeConfig) => {
+    if (presenterModeRef.current !== 'tv') return;
+    const bridge = syncBridgeRef.current;
+    if (!bridge) return;
+    const commandId = pendingRemoteSpinIdRef.current ?? createCommandId();
+    pendingRemoteSpinIdRef.current = null;
+    bridge.post({ type: 'TV_SPIN_RESULT', senderId: bridge.senderId, commandId, wedge });
+  }, []);
+
+  // A freshly mounted stage boots in roulette view; re-align it when the
+  // authoritative view state sits on the letter board (e.g. after toggling
+  // Split-Screen mid-round).
+  const handleStageReady = useCallback(() => {
+    const mode = stageViewModeRef.current;
+    if (mode === 'LETTERS_ACTIVE' || mode === 'SWINGING_TO_LETTERS') {
+      stageRef.current?.swingToLetters();
+    }
+  }, []);
+
+  const handleToggleSplitScreen = useCallback(() => {
+    if (presenterMode === 'tv') return;
+    if (presenterMode === 'split') {
+      setPresenterMode(preSplitModeRef.current);
+      return;
+    }
+    preSplitModeRef.current = presenterMode === 'host' ? 'host' : 'single';
+    setIsHostMenuOpen(false);
+    setPresenterMode('split');
+  }, [presenterMode]);
+
+  // Safe TV tab launch: real hidden anchor click (no popup APIs).
+  const handleOpenTvTab = useCallback(() => {
+    tvLinkRef.current?.click();
+  }, []);
+
+  const handleCopyTvUrl = useCallback(() => {
+    const url = buildTvScreenUrl();
+    try {
+      const write = navigator.clipboard?.writeText(url);
+      if (write) {
+        write
+          .then(() =>
+            showLoadNotice('ok', 'Copied TV Screen URL! Paste in a new tab & drag to TV.')
+          )
+          .catch(() => showLoadNotice('err', 'Could not copy the TV Screen URL.'));
+      } else {
+        showLoadNotice('err', 'Clipboard is not available in this browser.');
+      }
+    } catch {
+      showLoadNotice('err', 'Could not copy the TV Screen URL.');
+    }
+  }, [showLoadNotice]);
+
+  // TV-side effect playback for Host actions.
+  const applyRemoteEffect = (effect: PresenterEffect) => {
+    switch (effect.kind) {
+      case 'CALLOUT':
+        stageRef.current?.showCallout(
+          effect.headline,
+          effect.subline,
+          effect.bgHex,
+          effect.textHex
+        );
+        break;
+      case 'REVEAL_LETTERS':
+        soundEngine.playLetterHit(effect.matchCount);
+        stageRef.current?.celebrateMascot(false);
+        stageRef.current?.showCallout(effect.headline, effect.subline, '#10B981', '#FFFFFF');
+        break;
+      case 'MISS_LETTER':
+        soundEngine.playWrongGuess();
+        stageRef.current?.sympathizeMascot();
+        stageRef.current?.showCallout(
+          effect.headline,
+          effect.subline,
+          effect.bgHex ?? '#F97316',
+          effect.textHex ?? '#FFFFFF'
+        );
+        break;
+      case 'WRONG_SOLVE':
+        soundEngine.playWrongGuess();
+        stageRef.current?.triggerSympathizeAndDeduct(
+          effect.teamIndex,
+          effect.penalty,
+          effect.headline,
+          effect.subline
+        );
+        break;
+      case 'CORRECT_SOLVE':
+        soundEngine.playRoundSolved();
+        break;
+      case 'REVEAL_ONLY':
+        soundEngine.playAnswerRevealed();
+        break;
+      case 'SCORE_BURST':
+        stageRef.current?.showScoreBurst(effect.teamIndex, effect.delta);
+        break;
+      case 'SWING':
+        if (effect.target === 'LETTERS') {
+          stageRef.current?.swingToLetters();
+        } else {
+          stageRef.current?.swingToWheel(Boolean(effect.immediate));
+        }
+        break;
+      case 'CELEBRATE_MASCOT':
+        stageRef.current?.celebrateMascot(Boolean(effect.big));
+        break;
+      case 'SYMPATHIZE_MASCOT':
+        stageRef.current?.sympathizeMascot();
+        break;
+    }
+  };
+
+  // TV-side snapshot application: mirror the Host's authoritative state.
+  const applyRemoteSnapshot = (snapshot: SyncedGameSnapshot) => {
+    if (computePackSignature(snapshot.pack) !== packSignature) {
+      onLoadPack(snapshot.pack);
+    }
+    setLiveTheme(snapshot.liveTheme);
+    setRoundIndex(snapshot.roundIndex);
+    setTeams(snapshot.teams.map((t) => ({ ...t })));
+    setActiveTeamIndex(snapshot.activeTeamIndex);
+    setUsedLetters(new Set(snapshot.usedLetters));
+    setRevealedLetters(snapshot.revealedLetters);
+    setActiveWedge(snapshot.activeWedge);
+    setShowStep(snapshot.showStep);
+    setRoundRevealOnly(snapshot.roundRevealOnly);
+    setSolvedByTeamName(snapshot.solvedByTeamName);
+    setShowClue(snapshot.showClue);
+    setRequireSpin(snapshot.requireSpin);
+    setTeacherPrompt(snapshot.teacherPrompt);
+    setRemoteSoundEnabled(snapshot.soundEnabled);
+    setStageViewMode(snapshot.stageViewMode);
+
+    const localMode = stageRef.current?.getStageViewMode();
+    if (snapshot.stageViewMode === 'LETTERS_ACTIVE' && localMode === 'WHEEL_ACTIVE') {
+      stageRef.current?.swingToLetters();
+    } else if (snapshot.stageViewMode === 'WHEEL_ACTIVE' && localMode === 'LETTERS_ACTIVE') {
+      stageRef.current?.swingToWheel();
+    }
+  };
+
+  const handleSyncMessage = (msg: PresenterSyncMessage) => {
+    const bridge = syncBridgeRef.current;
+    if (!bridge) return;
+
+    if (presenterModeRef.current === 'tv') {
+      switch (msg.type) {
+        case 'HOST_HELLO':
+          // A Host tab appeared (or reloaded): announce ourselves immediately.
+          bridge.post({
+            type: 'TV_HELLO',
+            senderId: bridge.senderId,
+            timestamp: Date.now(),
+          });
+          break;
+        case 'SYNC_STATE':
+          applyRemoteSnapshot(msg.snapshot);
+          break;
+        case 'CMD_SPIN':
+          pendingRemoteSpinIdRef.current = msg.commandId;
+          bridge.post({
+            type: 'TV_SPIN_STARTED',
+            senderId: bridge.senderId,
+            commandId: msg.commandId,
+          });
+          stageRef.current?.triggerSpin();
+          break;
+        case 'CMD_EFFECT':
+          applyRemoteEffect(msg.effect);
+          break;
+        default:
+          break;
+      }
+      return;
+    }
+
+    switch (msg.type) {
+      case 'TV_HELLO':
+        lastTvSeenRef.current = Date.now();
+        setTvConnected(true);
+        // Late-joining / reloading TV tabs catch up in < 100ms.
+        broadcastSnapshot();
+        break;
+      case 'TV_SPIN_STARTED':
+        lastTvSeenRef.current = Date.now();
+        setTvConnected(true);
+        break;
+      case 'TV_SPIN_RESULT':
+        lastTvSeenRef.current = Date.now();
+        setTvConnected(true);
+        if (remoteSpinTimeoutRef.current !== null) {
+          window.clearTimeout(remoteSpinTimeoutRef.current);
+          remoteSpinTimeoutRef.current = null;
+        }
+        pendingRemoteSpinIdRef.current = null;
+        handleSpinCompleteRef.current(msg.wedge);
+        break;
+      default:
+        break;
+    }
+  };
+  syncMessageHandlerRef.current = handleSyncMessage;
+
+  // Presenter sync bridge lifecycle: hellos, heartbeats, and the TV watchdog.
+  useEffect(() => {
+    const bridge = createPresenterSyncBridge((msg) => syncMessageHandlerRef.current(msg));
+    syncBridgeRef.current = bridge;
+
+    let helloTimer: number | null = null;
+    let watchdogTimer: number | null = null;
+
+    if (presenterMode === 'tv') {
+      const postHello = () =>
+        bridge.post({ type: 'TV_HELLO', senderId: bridge.senderId, timestamp: Date.now() });
+      postHello();
+      helloTimer = window.setInterval(postHello, 2000);
+    } else {
+      bridge.post({ type: 'HOST_HELLO', senderId: bridge.senderId, timestamp: Date.now() });
+      watchdogTimer = window.setInterval(() => {
+        if (lastTvSeenRef.current > 0 && Date.now() - lastTvSeenRef.current > 5500) {
+          setTvConnected(false);
+        }
+      }, 1500);
+    }
+
+    return () => {
+      if (helloTimer !== null) window.clearInterval(helloTimer);
+      if (watchdogTimer !== null) window.clearInterval(watchdogTimer);
+      if (soloSpinTimerRef.current !== null) {
+        window.clearTimeout(soloSpinTimerRef.current);
+        soloSpinTimerRef.current = null;
+      }
+      if (remoteSpinTimeoutRef.current !== null) {
+        window.clearTimeout(remoteSpinTimeoutRef.current);
+        remoteSpinTimeoutRef.current = null;
+      }
+      pendingRemoteSpinIdRef.current = null;
+      bridge.destroy();
+      if (syncBridgeRef.current === bridge) syncBridgeRef.current = null;
+    };
+  }, [presenterMode]);
+
+  // Broadcast the authoritative snapshot whenever match state changes.
+  useEffect(() => {
+    if (presenterMode === 'tv') return;
+    broadcastSnapshot();
+  }, [
+    presenterMode,
+    pack,
+    liveTheme,
+    roundIndex,
+    teams,
+    activeTeamIndex,
+    usedLetters,
+    revealedLetters,
+    activeWedge,
+    showStep,
+    roundRevealOnly,
+    solvedByTeamName,
+    showClue,
+    requireSpin,
+    stageViewMode,
+    soundEnabled,
+    teacherPrompt,
+  ]);
+
   // Teacher computer keyboard shortcuts (Space = Spin, A-Z = Letter, Tab = Swing, M/Esc = Menu)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      // Zero keyboard shortcuts on the projected TV display.
+      if (presenterMode === 'tv') return;
       const target = e.target as HTMLElement | null;
       if (
         target &&
@@ -674,7 +1338,12 @@ export const PlayPanel: React.FC<PlayPanelProps> = ({
       }
       if (e.ctrlKey || e.metaKey || e.altKey) return;
 
+      // M / Esc only drive the single-screen Host Menu modal; in Host and
+      // Split-Screen modes they never open any menu.
+      const menuModalEnabled = presenterMode === 'single';
+
       if (
+        menuModalEnabled &&
         (e.code === 'KeyM' || e.key === 'm' || e.key === 'M') &&
         (isHostMenuOpen || stageViewMode !== 'LETTERS_ACTIVE')
       ) {
@@ -684,6 +1353,7 @@ export const PlayPanel: React.FC<PlayPanelProps> = ({
       }
 
       if (e.key === 'Escape') {
+        if (!menuModalEnabled) return;
         if (isHostMenuOpen) {
           e.preventDefault();
           setIsHostMenuOpen(false);
@@ -694,7 +1364,7 @@ export const PlayPanel: React.FC<PlayPanelProps> = ({
         return;
       }
 
-      if (isHostMenuOpen) return;
+      if (menuModalEnabled && isHostMenuOpen) return;
 
       if (e.key === 'Tab') {
         e.preventDefault();
@@ -734,6 +1404,7 @@ export const PlayPanel: React.FC<PlayPanelProps> = ({
     handleTriggerSpin,
     isHostMenuOpen,
     isInputLocked,
+    presenterMode,
     requireSpin,
     showStep,
     stageViewMode,
@@ -760,6 +1431,9 @@ export const PlayPanel: React.FC<PlayPanelProps> = ({
       isFullscreen,
       isDraggingJson,
       loadNotice,
+      isSpinning: showStep === 'SPINNING',
+      isSplitScreen: presenterMode === 'split',
+      tvConnected,
     };
     return {
       packTitle: pack.title,
@@ -777,6 +1451,7 @@ export const PlayPanel: React.FC<PlayPanelProps> = ({
         stageViewMode === 'WHEEL_ACTIVE' &&
         !isLetterResolving,
       roundSolved: showStep === 'ROUND_SOLVED',
+      roundRevealOnly,
       solvedByTeamName,
       usedLetters: Array.from(usedLetters),
       freeVowels: pack.freeVowels,
@@ -812,9 +1487,11 @@ export const PlayPanel: React.FC<PlayPanelProps> = ({
     pack.title,
     pack.vowelCost,
     pack.wedges,
+    presenterMode,
     requireSpin,
     revealedLetters,
     roundIndex,
+    roundRevealOnly,
     showClue,
     showStep,
     solvedByTeamName,
@@ -822,9 +1499,91 @@ export const PlayPanel: React.FC<PlayPanelProps> = ({
     stageViewMode,
     teams,
     teacherPrompt,
+    tvConnected,
     unrevealedPuzzleLetters.length,
     usedLetters,
   ]);
+
+  // TV / split-screen right pane: same stage state with the Host Menu button hidden.
+  const tvStageState: StageStatePayload = useMemo(
+    () => ({ ...stageState, hideHostMenuButton: true }),
+    [stageState]
+  );
+
+  const hostConsoleState: HostConsoleState = useMemo(
+    () => ({
+      packTitle: pack.title,
+      roundIndex,
+      totalRounds: pack.puzzles.length,
+      currentPuzzle,
+      revealedLetters,
+      usedLetters: Array.from(usedLetters),
+      activeWedge,
+      teacherPrompt,
+      liveTheme,
+      showClue,
+      roundSolved: showStep === 'ROUND_SOLVED',
+      roundRevealOnly,
+      isSpinning: showStep === 'SPINNING',
+      isInputLocked,
+      canSpin:
+        showStep === 'READY_TO_SPIN' &&
+        stageViewMode === 'WHEEL_ACTIVE' &&
+        !isLetterResolving,
+      canPickConsonant:
+        !isInputLocked &&
+        showStep !== 'ROUND_SOLVED' &&
+        (showStep === 'PICK_LETTER' || !requireSpin),
+      canPickVowel:
+        !isInputLocked &&
+        showStep !== 'ROUND_SOLVED' &&
+        (pack.freeVowels ||
+          activeWedge?.type === 'FREE_LETTER' ||
+          (activeTeam?.score ?? 0) >= pack.vowelCost),
+      canToggleStageView: !isInputLocked && showStep !== 'ROUND_SOLVED',
+      freeVowels: pack.freeVowels,
+      vowelCost: pack.vowelCost,
+      remainingHintCount: unrevealedPuzzleLetters.length,
+      isLettersView: stageViewMode === 'LETTERS_ACTIVE',
+      teams,
+      activeTeamIndex,
+      requireSpin,
+      soundEnabled,
+      tvConnected,
+      isSplitScreen: presenterMode === 'split',
+      isDraggingJson,
+      loadNotice,
+    }),
+    [
+      activeTeam?.score,
+      activeTeamIndex,
+      activeWedge,
+      currentPuzzle,
+      isDraggingJson,
+      isInputLocked,
+      isLetterResolving,
+      liveTheme,
+      loadNotice,
+      pack.freeVowels,
+      pack.puzzles.length,
+      pack.title,
+      pack.vowelCost,
+      presenterMode,
+      requireSpin,
+      revealedLetters,
+      roundIndex,
+      roundRevealOnly,
+      showClue,
+      showStep,
+      soundEnabled,
+      stageViewMode,
+      teams,
+      teacherPrompt,
+      tvConnected,
+      unrevealedPuzzleLetters.length,
+      usedLetters,
+    ]
+  );
 
   const hostMenuCallbacks: HostMenuOverlayCallbacks = {
     onToggleOpen: () => setIsHostMenuOpen((open) => !open),
@@ -836,7 +1595,9 @@ export const PlayPanel: React.FC<PlayPanelProps> = ({
       setIsHostMenuOpen(false);
       awardRoundSolved(500);
     },
+    onIncorrectGuess: () => handleIncorrectGuess(200),
     onRevealHintLetter: handleRevealHintLetter,
+    onRevealAnswer: () => handleRevealAnswerNoPoints(),
     onToggleClue: () => setShowClue((visible) => !visible),
     onToggleStageView: () => {
       setIsHostMenuOpen(false);
@@ -853,40 +1614,178 @@ export const PlayPanel: React.FC<PlayPanelProps> = ({
     onToggleFullscreen: toggleFullscreen,
     onOpenJsonPicker: () => jsonInputRef.current?.click(),
     onBackToCreate: onGoToCreate,
+    onToggleSplitScreen: handleToggleSplitScreen,
+    onOpenTvTab: handleOpenTvTab,
+    onCopyTvUrl: handleCopyTvUrl,
   };
 
+  const hostConsoleCallbacks: HostConsoleCallbacks = {
+    onTriggerSpin: handleTriggerSpin,
+    onPickLetter: handleTeacherPickLetter,
+    onAwardSolve: () => awardRoundSolved(500),
+    onIncorrectGuess: () => handleIncorrectGuess(200),
+    onRevealHintLetter: handleRevealHintLetter,
+    onRevealAnswer: () => handleRevealAnswerNoPoints(),
+    onToggleClue: () => setShowClue((visible) => !visible),
+    onToggleStageView: handleToggleStageView,
+    onPreviousRound: () => loadRound(roundIndex - 1),
+    onNextRound: () => loadRound(roundIndex + 1),
+    onSelectTheme: setLiveTheme,
+    onSelectTeam: handleTeamPodiumClick,
+    onAdjustTeamScore: adjustTeamScore,
+    onResetScores: () => {
+      setTeams((prev) => prev.map((team) => ({ ...team, score: 0 })));
+      setTeacherPrompt('All team scores reset to 0.');
+    },
+    onToggleRequireSpin: () => setRequireSpin((required) => !required),
+    onToggleSound: onToggleSound,
+    onToggleSplitScreen: handleToggleSplitScreen,
+    onOpenTvTab: handleOpenTvTab,
+    onCopyTvUrl: handleCopyTvUrl,
+    onOpenJsonPicker: () => jsonInputRef.current?.click(),
+    onBackToCreate: onGoToCreate,
+  };
+
+  const dragDropHandlers = {
+    onDragOver: (e: React.DragEvent<HTMLDivElement>) => {
+      e.preventDefault();
+      setIsDraggingJson(true);
+    },
+    onDragLeave: () => setIsDraggingJson(false),
+    onDrop: (e: React.DragEvent<HTMLDivElement>) => {
+      e.preventDefault();
+      setIsDraggingJson(false);
+      const file = e.dataTransfer.files?.[0];
+      if (file) void handleJsonFile(file);
+    },
+  };
+
+  const hiddenJsonInput = (
+    <input
+      ref={jsonInputRef}
+      type="file"
+      accept=".json,application/json"
+      onChange={(e) => {
+        const file = e.target.files?.[0];
+        e.target.value = '';
+        if (file) void handleJsonFile(file);
+      }}
+      className="hidden"
+    />
+  );
+
+  // Hidden real anchor used for the safe "Open TV Tab" action (no popup APIs).
+  const hiddenTvLink = (
+    <a
+      ref={tvLinkRef}
+      href="?view=tv"
+      target="_blank"
+      rel="noopener noreferrer"
+      className="hidden"
+      aria-hidden="true"
+      tabIndex={-1}
+    />
+  );
+
+  // Mode 2 — Projected TV Display (`?view=tv`): 100% pure Phaser stage,
+  // zero visible HTML, zero keyboard, zero Host Menu.
+  if (presenterMode === 'tv') {
+    return (
+      <div className="relative w-screen h-screen overflow-hidden bg-slate-950 select-none">
+        <PhaserStage
+          ref={stageRef}
+          stageState={tvStageState}
+          hideHostMenuButton={true}
+          onReady={handleStageReady}
+          onSpinComplete={handleTvSpinComplete}
+          onWheelHubClick={() => {}}
+          onLetterClick={() => {}}
+          onTeamPodiumClick={() => {}}
+          onNextRoundClick={() => {}}
+          onToggleStageViewClick={() => {}}
+          onStageViewModeChange={handleStageViewModeChange}
+          hostMenuCallbacks={hostMenuCallbacks}
+        />
+      </div>
+    );
+  }
+
+  // Mode 3a — Teacher Laptop Console (`?view=host`).
+  if (presenterMode === 'host') {
+    return (
+      <div
+        ref={fullscreenContainerRef}
+        {...dragDropHandlers}
+        className="relative w-screen h-screen overflow-hidden bg-slate-950 text-slate-100 select-none"
+      >
+        {hiddenJsonInput}
+        {hiddenTvLink}
+        <div className="absolute inset-0">
+          <HostConsoleStage
+            ref={consoleRef}
+            consoleState={hostConsoleState}
+            callbacks={hostConsoleCallbacks}
+            compact={false}
+          />
+        </div>
+      </div>
+    );
+  }
+
+  // Mode 3b — Same-Tab Split-Screen: private Teacher Console left, clean
+  // projected TV stage right.
+  if (presenterMode === 'split') {
+    return (
+      <div
+        ref={fullscreenContainerRef}
+        {...dragDropHandlers}
+        className="relative w-screen h-screen flex overflow-hidden bg-slate-950 text-slate-100 select-none"
+      >
+        {hiddenJsonInput}
+        {hiddenTvLink}
+        <div className="w-[43%] h-full border-r border-slate-800">
+          <HostConsoleStage
+            ref={consoleRef}
+            consoleState={hostConsoleState}
+            callbacks={hostConsoleCallbacks}
+            compact={true}
+          />
+        </div>
+        <div className="w-[57%] h-full">
+          <PhaserStage
+            ref={stageRef}
+            stageState={tvStageState}
+            hideHostMenuButton={true}
+            onReady={handleStageReady}
+            onSpinComplete={handleSpinComplete}
+            onWheelHubClick={handleTriggerSpin}
+            onLetterClick={handleTeacherPickLetter}
+            onTeamPodiumClick={handleTeamPodiumClick}
+            onNextRoundClick={handleNextRoundClick}
+            onToggleStageViewClick={handleToggleStageView}
+            onStageViewModeChange={handleStageViewModeChange}
+            hostMenuCallbacks={hostMenuCallbacks}
+          />
+        </div>
+      </div>
+    );
+  }
+
+  // Mode 1 — Single-Screen (default): pure Phaser Play Mode + Host Menu.
   return (
     <div
       ref={fullscreenContainerRef}
-      onDragOver={(e) => {
-        e.preventDefault();
-        setIsDraggingJson(true);
-      }}
-      onDragLeave={() => setIsDraggingJson(false)}
-      onDrop={(e) => {
-        e.preventDefault();
-        setIsDraggingJson(false);
-        const file = e.dataTransfer.files?.[0];
-        if (file) void handleJsonFile(file);
-      }}
+      {...dragDropHandlers}
       className="relative w-screen h-screen overflow-hidden bg-slate-950 text-slate-100 select-none"
     >
-      <input
-        ref={jsonInputRef}
-        type="file"
-        accept=".json,application/json"
-        onChange={(e) => {
-          const file = e.target.files?.[0];
-          e.target.value = '';
-          if (file) void handleJsonFile(file);
-        }}
-        className="hidden"
-      />
-
+      {hiddenJsonInput}
+      {hiddenTvLink}
       <div className="absolute inset-0">
         <PhaserStage
           ref={stageRef}
           stageState={stageState}
+          hideHostMenuButton={false}
+          onReady={handleStageReady}
           onSpinComplete={handleSpinComplete}
           onWheelHubClick={handleTriggerSpin}
           onLetterClick={handleTeacherPickLetter}

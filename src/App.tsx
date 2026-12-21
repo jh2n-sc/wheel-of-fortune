@@ -4,6 +4,7 @@ import { GamePack, parseGamePackJson } from './types/gamePack';
 import { CreatePanel } from './components/CreatePanel';
 import { PlayPanel } from './components/PlayPanel';
 import { soundEngine } from './utils/sound';
+import { parsePresenterViewFromUrl } from './utils/presenterSync';
 import { Volume2, VolumeX } from 'lucide-react';
 
 type ActivePanel = 'create' | 'play';
@@ -25,6 +26,9 @@ function loadInitialPack(): GamePack {
 
 export function App() {
   const [activePanel, setActivePanel] = useState<ActivePanel>('play');
+  const [initialView] = useState<'single' | 'tv' | 'host'>(() =>
+    parsePresenterViewFromUrl()
+  );
   const [gamePack, setGamePack] = useState<GamePack>(() => loadInitialPack());
   const [soundEnabled, setSoundEnabled] = useState(true);
 
@@ -36,10 +40,17 @@ export function App() {
     }
   }, [gamePack]);
 
+  // Keep the sound engine synced with the sound toggle. While the Play panel
+  // is mounted it owns audio routing itself (TV vs. laptop ownership for
+  // zero-echo dual-screen), so the engine is only driven directly here when
+  // Play mode is not active (e.g. Create Mode).
+  useEffect(() => {
+    if (activePanel === 'play') return;
+    soundEngine.setEnabled(soundEnabled);
+  }, [soundEnabled, activePanel]);
+
   const toggleSound = () => {
-    const next = !soundEnabled;
-    setSoundEnabled(next);
-    soundEngine.setEnabled(next);
+    setSoundEnabled((prev) => !prev);
   };
 
   const isPlay = activePanel === 'play';
@@ -122,6 +133,7 @@ export function App() {
           onGoToCreate={() => setActivePanel('create')}
           soundEnabled={soundEnabled}
           onToggleSound={toggleSound}
+          initialPresenterMode={initialView}
         />
       )}
     </div>
