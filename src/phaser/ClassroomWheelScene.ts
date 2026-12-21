@@ -70,6 +70,9 @@ interface LetterTileEntry {
   hitArea?: Phaser.GameObjects.Rectangle;
 }
 
+// Logical stage is 1280x720, rendered into a 2x (2560x1440) HiDPI backing canvas
+export const STAGE_RENDER_SCALE = 2;
+
 // Dynamic action stage geometry (lower-center slot shared by wheel & letter board)
 const STAGE_CX = 640;
 const STAGE_CY = 448;
@@ -185,6 +188,10 @@ export class ClassroomWheelScene extends Phaser.Scene {
   }
 
   public create() {
+    // Render 1280x720 logical coordinates onto the 2560x1440 HiDPI framebuffer
+    this.cameras.main.setZoom(STAGE_RENDER_SCALE);
+    this.cameras.main.centerOn(640, 360);
+
     this.createParticleTextures();
     this.setupBackground();
     this.setupTopHeader();
@@ -609,25 +616,22 @@ export class ClassroomWheelScene extends Phaser.Scene {
     bg.lineStyle(5, 0xffffff, 1);
     bg.strokeRoundedRect(-width / 2, -height / 2, width, height, 24);
 
-    const titleObj = this.add
-      .text(0, subline ? -15 : 0, headline, {
-        fontFamily: 'Fredoka, system-ui, sans-serif',
-        fontSize: '36px',
-        fontStyle: 'bold',
-        color: textHex,
-      })
-      .setOrigin(0.5);
+    const titleObj = this.addText(0, subline ? -15 : 0, headline, {
+      fontFamily: 'Fredoka, system-ui, sans-serif',
+      fontSize: '36px',
+      fontStyle: 'bold',
+      color: textHex,
+    }).setOrigin(0.5);
 
     this.bannerContainer.add([bg, titleObj]);
 
     if (subline) {
-      const subObj = this.add
-        .text(0, 22, subline, {
-          fontFamily: '"Plus Jakarta Sans", system-ui, sans-serif',
-          fontSize: '18px',
-          fontStyle: 'bold',
-          color: textHex,
-        })
+      const subObj = this.addText(0, 22, subline, {
+        fontFamily: '"Plus Jakarta Sans", system-ui, sans-serif',
+        fontSize: '18px',
+        fontStyle: 'bold',
+        color: textHex,
+      })
         .setOrigin(0.5)
         .setAlpha(0.92);
       this.bannerContainer.add(subObj);
@@ -696,7 +700,7 @@ export class ClassroomWheelScene extends Phaser.Scene {
       angle: { min: -78, max: -28 },
       gravityY: 420,
       lifespan: 2400,
-      scale: { start: 1.4, end: 0.6 },
+      scale: { start: 0.7, end: 0.3 },
       rotate: { min: 0, max: 360 },
       tint: colors,
       emitting: false,
@@ -709,7 +713,7 @@ export class ClassroomWheelScene extends Phaser.Scene {
       angle: { min: -152, max: -102 },
       gravityY: 420,
       lifespan: 2400,
-      scale: { start: 1.4, end: 0.6 },
+      scale: { start: 0.7, end: 0.3 },
       rotate: { min: 0, max: 360 },
       tint: colors,
       emitting: false,
@@ -814,38 +818,50 @@ export class ClassroomWheelScene extends Phaser.Scene {
     this.syncStageCues();
   }
 
+  private addText(
+    x: number,
+    y: number,
+    text: string | string[],
+    style?: Phaser.Types.GameObjects.Text.TextStyle
+  ): Phaser.GameObjects.Text {
+    return this.add.text(x, y, text, {
+      ...style,
+      resolution: STAGE_RENDER_SCALE,
+    });
+  }
+
   private createParticleTextures() {
     if (!this.textures.exists('particle_star')) {
       const g = this.make.graphics({ x: 0, y: 0 }, false);
       g.fillStyle(0xffffff, 1);
       const pts: Phaser.Math.Vector2[] = [];
-      const cx = 14;
-      const cy = 14;
+      const cx = 28;
+      const cy = 28;
       for (let i = 0; i < 10; i++) {
-        const r = i % 2 === 0 ? 12 : 5.5;
+        const r = i % 2 === 0 ? 24 : 11;
         const a = (i * Math.PI) / 5 - Math.PI / 2;
         pts.push(new Phaser.Math.Vector2(cx + Math.cos(a) * r, cy + Math.sin(a) * r));
       }
       g.fillPoints(pts, true);
-      g.generateTexture('particle_star', 28, 28);
+      g.generateTexture('particle_star', 56, 56);
       g.destroy();
     }
 
     if (!this.textures.exists('particle_circle')) {
       const g = this.make.graphics({ x: 0, y: 0 }, false);
       g.fillStyle(0xffffff, 0.8);
-      g.fillCircle(10, 10, 8);
-      g.lineStyle(2, 0xffffff, 1);
-      g.strokeCircle(10, 10, 8);
-      g.generateTexture('particle_circle', 20, 20);
+      g.fillCircle(20, 20, 16);
+      g.lineStyle(4, 0xffffff, 1);
+      g.strokeCircle(20, 20, 16);
+      g.generateTexture('particle_circle', 40, 40);
       g.destroy();
     }
 
     if (!this.textures.exists('particle_confetti')) {
       const g = this.make.graphics({ x: 0, y: 0 }, false);
       g.fillStyle(0xffffff, 1);
-      g.fillRoundedRect(0, 0, 14, 10, 2);
-      g.generateTexture('particle_confetti', 14, 10);
+      g.fillRoundedRect(0, 0, 28, 20, 4);
+      g.generateTexture('particle_confetti', 28, 20);
       g.destroy();
     }
   }
@@ -879,7 +895,7 @@ export class ClassroomWheelScene extends Phaser.Scene {
         y: 740,
         speedY: { min: -70, max: -35 },
         speedX: { min: -12, max: 12 },
-        scale: { start: 0.45, end: 1.05 },
+        scale: { start: 0.23, end: 0.52 },
         alpha: { start: 0.55, end: 0 },
         lifespan: 7500,
         frequency: 260,
@@ -890,7 +906,7 @@ export class ClassroomWheelScene extends Phaser.Scene {
         x: { min: 40, max: 1240 },
         y: { min: 30, max: 660 },
         speedY: { min: -12, max: 12 },
-        scale: { start: 0.25, end: 0.75 },
+        scale: { start: 0.13, end: 0.38 },
         alpha: { start: 0.85, end: 0 },
         rotate: { min: 0, max: 180 },
         lifespan: 3400,
@@ -903,7 +919,7 @@ export class ClassroomWheelScene extends Phaser.Scene {
         y: -20,
         speedY: { min: 28, max: 65 },
         speedX: { min: -20, max: 20 },
-        scale: { start: 0.65, end: 0.45 },
+        scale: { start: 0.33, end: 0.23 },
         alpha: { start: 0.6, end: 0 },
         rotate: { min: 0, max: 360 },
         lifespan: 9000,
@@ -916,13 +932,12 @@ export class ClassroomWheelScene extends Phaser.Scene {
 
   private setupTopHeader() {
     this.headerBg = this.add.graphics().setDepth(10);
-    this.headerText = this.add
-      .text(640, 31, 'Classroom Wheel Show', {
-        fontFamily: 'Fredoka, system-ui, sans-serif',
-        fontSize: '22px',
-        fontStyle: 'bold',
-        color: '#FFFFFF',
-      })
+    this.headerText = this.addText(640, 31, 'Classroom Wheel Show', {
+      fontFamily: 'Fredoka, system-ui, sans-serif',
+      fontSize: '22px',
+      fontStyle: 'bold',
+      color: '#FFFFFF',
+    })
       .setOrigin(0.5)
       .setDepth(11);
   }
@@ -936,20 +951,23 @@ export class ClassroomWheelScene extends Phaser.Scene {
     const goldRing = this.add.circle(0, 0, 50, 0xfacc15, 1);
     const innerRing = this.add.circle(0, 0, 44, 0x0f172a, 1);
 
-    const size = 94;
+    const displaySize = 94;
+    const texSize = 256;
     if (!this.textures.exists('mascot_owl_circle') && this.textures.exists('mascot_owl')) {
       const srcImg = this.textures
         .get('mascot_owl')
         .getSourceImage() as HTMLImageElement | HTMLCanvasElement | null;
-      const canvasTex = this.textures.createCanvas('mascot_owl_circle', size, size);
+      const canvasTex = this.textures.createCanvas('mascot_owl_circle', texSize, texSize);
       if (canvasTex && srcImg) {
         const ctx = canvasTex.getContext();
+        ctx.imageSmoothingEnabled = true;
+        ctx.imageSmoothingQuality = 'high';
         ctx.save();
         ctx.beginPath();
-        ctx.arc(size / 2, size / 2, 43, 0, Math.PI * 2);
+        ctx.arc(texSize / 2, texSize / 2, (43 / displaySize) * texSize, 0, Math.PI * 2);
         ctx.closePath();
         ctx.clip();
-        ctx.drawImage(srcImg, 0, 0, size, size);
+        ctx.drawImage(srcImg, 0, 0, texSize, texSize);
         ctx.restore();
         canvasTex.refresh();
       }
@@ -958,7 +976,7 @@ export class ClassroomWheelScene extends Phaser.Scene {
     const owlKey = this.textures.exists('mascot_owl_circle')
       ? 'mascot_owl_circle'
       : 'mascot_owl';
-    const owl = this.add.image(0, 0, owlKey).setDisplaySize(size, size);
+    const owl = this.add.image(0, 0, owlKey).setDisplaySize(displaySize, displaySize);
 
     this.mascotContainer.add([shadow, goldRing, innerRing, owl]);
 
@@ -1014,14 +1032,12 @@ export class ClassroomWheelScene extends Phaser.Scene {
     hubBg.lineStyle(4, 0xffffff, 1);
     hubBg.strokeCircle(0, 0, 34);
 
-    const hubText = this.add
-      .text(0, 0, 'SPIN!', {
-        fontFamily: 'Fredoka, system-ui, sans-serif',
-        fontSize: '19px',
-        fontStyle: 'bold',
-        color: '#0F172A',
-      })
-      .setOrigin(0.5);
+    const hubText = this.addText(0, 0, 'SPIN!', {
+      fontFamily: 'Fredoka, system-ui, sans-serif',
+      fontSize: '19px',
+      fontStyle: 'bold',
+      color: '#0F172A',
+    }).setOrigin(0.5);
 
     const hitCircle = this.add
       .circle(0, 0, 36, 0xffffff, 0.001)
@@ -1069,14 +1085,12 @@ export class ClassroomWheelScene extends Phaser.Scene {
     cueBg.fillRoundedRect(-72, -20, 144, 40, 20);
     cueBg.lineStyle(3, 0xfacc15, 1);
     cueBg.strokeRoundedRect(-72, -20, 144, 40, 20);
-    const cueText = this.add
-      .text(0, 0, 'LETTERS ⇥', {
-        fontFamily: 'Fredoka, system-ui, sans-serif',
-        fontSize: '19px',
-        fontStyle: 'bold',
-        color: '#0F172A',
-      })
-      .setOrigin(0.5);
+    const cueText = this.addText(0, 0, 'LETTERS ⇥', {
+      fontFamily: 'Fredoka, system-ui, sans-serif',
+      fontSize: '19px',
+      fontStyle: 'bold',
+      color: '#0F172A',
+    }).setOrigin(0.5);
     this.lettersCueHit = this.add.rectangle(0, 0, 144, 40, 0xffffff, 0.001);
     this.lettersCueHit.on('pointerover', () => {
       if (!this.lettersCueContainer) return;
@@ -1172,15 +1186,14 @@ export class ClassroomWheelScene extends Phaser.Scene {
       const ly = Math.sin(midRad) * labelRadius;
 
       const fontSize = wedge.label.length > 7 ? '11px' : wedge.label.length > 4 ? '13px' : '17px';
-      const txt = this.add
-        .text(lx, ly, wedge.label, {
-          fontFamily: 'Fredoka, system-ui, sans-serif',
-          fontSize,
-          fontStyle: 'bold',
-          color: wedge.textColor,
-          stroke: wedge.textColor === '#FFFFFF' ? '#0F172A' : '#FFFFFF',
-          strokeThickness: 2,
-        })
+      const txt = this.addText(lx, ly, wedge.label, {
+        fontFamily: 'Fredoka, system-ui, sans-serif',
+        fontSize,
+        fontStyle: 'bold',
+        color: wedge.textColor,
+        stroke: wedge.textColor === '#FFFFFF' ? '#0F172A' : '#FFFFFF',
+        strokeThickness: 2,
+      })
         .setOrigin(0.5)
         .setRotation(midRad);
 
@@ -1219,14 +1232,12 @@ export class ClassroomWheelScene extends Phaser.Scene {
     catBg.lineStyle(3, 0xffffff, 0.9);
     catBg.strokeRoundedRect(bx + (bw - catW) / 2, by + 8, catW, 34, 14);
 
-    const catText = this.add
-      .text(bx + bw / 2, by + 25, state.puzzle.category.toUpperCase(), {
-        fontFamily: 'Fredoka, system-ui, sans-serif',
-        fontSize: '21px',
-        fontStyle: 'bold',
-        color: '#FFFFFF',
-      })
-      .setOrigin(0.5);
+    const catText = this.addText(bx + bw / 2, by + 25, state.puzzle.category.toUpperCase(), {
+      fontFamily: 'Fredoka, system-ui, sans-serif',
+      fontSize: '21px',
+      fontStyle: 'bold',
+      color: '#FFFFFF',
+    }).setOrigin(0.5);
 
     this.boardContainer.add([catBg, catText]);
 
@@ -1268,17 +1279,16 @@ export class ClassroomWheelScene extends Phaser.Scene {
 
         const starDot = this.add
           .image(0, 0, 'particle_star')
-          .setScale(tileW < 46 ? 0.55 : 0.78)
+          .setScale(tileW < 46 ? 0.28 : 0.39)
           .setTint(0xfef08a)
           .setAlpha(isRevealed ? 0 : 0.45);
 
-        const text = this.add
-          .text(0, 1, ch, {
-            fontFamily: 'Fredoka, system-ui, sans-serif',
-            fontSize: `${fontSize}px`,
-            fontStyle: 'bold',
-            color: '#0F172A',
-          })
+        const text = this.addText(0, 1, ch, {
+          fontFamily: 'Fredoka, system-ui, sans-serif',
+          fontSize: `${fontSize}px`,
+          fontStyle: 'bold',
+          color: '#0F172A',
+        })
           .setOrigin(0.5)
           .setAlpha(isRevealed ? 1 : 0);
 
@@ -1307,21 +1317,19 @@ export class ClassroomWheelScene extends Phaser.Scene {
     this.clueBgObj.lineStyle(3, 0xf59e0b, 1);
     this.clueBgObj.strokeRoundedRect(bx + 26, by + 192, bw - 52, 40, 12);
 
-    this.clueTextObj = this.add
-      .text(
-        bx + bw / 2,
-        by + 212,
-        state.puzzle.clue ? `Clue: ${state.puzzle.clue}` : '',
-        {
-          fontFamily: '"Plus Jakarta Sans", system-ui, sans-serif',
-          fontSize: '17px',
-          fontStyle: 'bold',
-          color: '#1E293B',
-          wordWrap: { width: bw - 82 },
-          align: 'center',
-        }
-      )
-      .setOrigin(0.5);
+    this.clueTextObj = this.addText(
+      bx + bw / 2,
+      by + 212,
+      state.puzzle.clue ? `Clue: ${state.puzzle.clue}` : '',
+      {
+        fontFamily: '"Plus Jakarta Sans", system-ui, sans-serif',
+        fontSize: '17px',
+        fontStyle: 'bold',
+        color: '#1E293B',
+        wordWrap: { width: bw - 82 },
+        align: 'center',
+      }
+    ).setOrigin(0.5);
 
     this.boardContainer.add([this.clueBgObj, this.clueTextObj]);
     this.syncClueVisibility(state);
@@ -1350,16 +1358,14 @@ export class ClassroomWheelScene extends Phaser.Scene {
     this.letterBoardContainer.add(frame);
 
     // Top strip: title (left), vowel price badge (center), wheel button (right)
-    const titleText = this.add
-      .text(-hw + 24, -100, 'PICK A LETTER!', {
-        fontFamily: 'Fredoka, system-ui, sans-serif',
-        fontSize: '25px',
-        fontStyle: 'bold',
-        color: '#FFFFFF',
-        stroke: '#0F172A',
-        strokeThickness: 3,
-      })
-      .setOrigin(0, 0.5);
+    const titleText = this.addText(-hw + 24, -100, 'PICK A LETTER!', {
+      fontFamily: 'Fredoka, system-ui, sans-serif',
+      fontSize: '25px',
+      fontStyle: 'bold',
+      color: '#FFFFFF',
+      stroke: '#0F172A',
+      strokeThickness: 3,
+    }).setOrigin(0, 0.5);
     this.letterBoardContainer.add(titleText);
 
     const freeVowels = state.freeVowels ?? true;
@@ -1373,14 +1379,12 @@ export class ClassroomWheelScene extends Phaser.Scene {
     badgeBg.fillRoundedRect(-badgeW / 2, -118, badgeW, 36, 18);
     badgeBg.lineStyle(3, 0xffffff, 1);
     badgeBg.strokeRoundedRect(-badgeW / 2, -118, badgeW, 36, 18);
-    const badgeText = this.add
-      .text(0, -100, badgeLabel, {
-        fontFamily: 'Fredoka, system-ui, sans-serif',
-        fontSize: '17px',
-        fontStyle: 'bold',
-        color: '#0F172A',
-      })
-      .setOrigin(0.5);
+    const badgeText = this.addText(0, -100, badgeLabel, {
+      fontFamily: 'Fredoka, system-ui, sans-serif',
+      fontSize: '17px',
+      fontStyle: 'bold',
+      color: '#0F172A',
+    }).setOrigin(0.5);
     this.letterBoardContainer.add([badgeBg, badgeText]);
 
     // Compact interactive "← WHEEL" button on the right of the top strip
@@ -1395,14 +1399,12 @@ export class ClassroomWheelScene extends Phaser.Scene {
     btnBg.fillRoundedRect(-btnW / 2, -btnH / 2, btnW, btnH, 19);
     btnBg.lineStyle(3, 0x38bdf8, 1);
     btnBg.strokeRoundedRect(-btnW / 2, -btnH / 2, btnW, btnH, 19);
-    const btnText = this.add
-      .text(0, 0, '← WHEEL ⇥', {
-        fontFamily: 'Fredoka, system-ui, sans-serif',
-        fontSize: '18px',
-        fontStyle: 'bold',
-        color: '#0F172A',
-      })
-      .setOrigin(0.5);
+    const btnText = this.addText(0, 0, '← WHEEL ⇥', {
+      fontFamily: 'Fredoka, system-ui, sans-serif',
+      fontSize: '18px',
+      fontStyle: 'bold',
+      color: '#0F172A',
+    }).setOrigin(0.5);
     const btnHit = this.add.rectangle(0, 0, btnW, btnH, 0xffffff, 0.001);
     btnHit.on('pointerover', () => {
       if (!this.isLetterBoardInteractive()) return;
@@ -1480,26 +1482,22 @@ export class ClassroomWheelScene extends Phaser.Scene {
           this.drawLetterTileFace(bg, tileW, tileH, 0xffffff, 0x38bdf8);
         }
 
-        const text = this.add
-          .text(0, 1, letter, {
-            fontFamily: 'Fredoka, system-ui, sans-serif',
-            fontSize: '27px',
-            fontStyle: 'bold',
-            color: textColor,
-          })
-          .setOrigin(0.5);
+        const text = this.addText(0, 1, letter, {
+          fontFamily: 'Fredoka, system-ui, sans-serif',
+          fontSize: '27px',
+          fontStyle: 'bold',
+          color: textColor,
+        }).setOrigin(0.5);
 
         container.add([bg, text]);
 
         if (isUsed && isHit) {
-          const stamp = this.add
-            .text(tileW / 2 - 13, -tileH / 2 + 11, '✓', {
-              fontFamily: 'Fredoka, system-ui, sans-serif',
-              fontSize: '15px',
-              fontStyle: 'bold',
-              color: '#34D399',
-            })
-            .setOrigin(0.5);
+          const stamp = this.addText(tileW / 2 - 13, -tileH / 2 + 11, '✓', {
+            fontFamily: 'Fredoka, system-ui, sans-serif',
+            fontSize: '15px',
+            fontStyle: 'bold',
+            color: '#34D399',
+          }).setOrigin(0.5);
           container.add(stamp);
         }
 
@@ -1682,25 +1680,21 @@ export class ClassroomWheelScene extends Phaser.Scene {
       g.lineStyle(isActive ? 5 : 3, isActive ? 0xfacc15 : 0x475569, 1);
       g.strokeRoundedRect(-cardW / 2, -cardH / 2, cardW, cardH, 18);
 
-      const nameText = this.add
-        .text(0, -cardH / 2 + 18, team.name, {
-          fontFamily: 'Fredoka, system-ui, sans-serif',
-          fontSize: '19px',
-          fontStyle: 'bold',
-          color: '#FFFFFF',
-          stroke: '#0F172A',
-          strokeThickness: 2,
-        })
-        .setOrigin(0.5);
+      const nameText = this.addText(0, -cardH / 2 + 18, team.name, {
+        fontFamily: 'Fredoka, system-ui, sans-serif',
+        fontSize: '19px',
+        fontStyle: 'bold',
+        color: '#FFFFFF',
+        stroke: '#0F172A',
+        strokeThickness: 2,
+      }).setOrigin(0.5);
 
-      const scoreText = this.add
-        .text(0, 16, `${team.score.toLocaleString('en-US')} PTS`, {
-          fontFamily: '"JetBrains Mono", monospace',
-          fontSize: '27px',
-          fontStyle: 'bold',
-          color: isActive ? '#0F172A' : '#FACC15',
-        })
-        .setOrigin(0.5);
+      const scoreText = this.addText(0, 16, `${team.score.toLocaleString('en-US')} PTS`, {
+        fontFamily: '"JetBrains Mono", monospace',
+        fontSize: '27px',
+        fontStyle: 'bold',
+        color: isActive ? '#0F172A' : '#FACC15',
+      }).setOrigin(0.5);
 
       card.add([g, nameText, scoreText]);
 
@@ -1711,14 +1705,12 @@ export class ClassroomWheelScene extends Phaser.Scene {
         badgeBg.lineStyle(2, 0x0f172a, 1);
         badgeBg.strokeRoundedRect(-64, -cardH / 2 - 22, 128, 22, 11);
 
-        const badgeTxt = this.add
-          .text(0, -cardH / 2 - 11, 'YOUR TURN!', {
-            fontFamily: 'Fredoka, system-ui, sans-serif',
-            fontSize: '12px',
-            fontStyle: 'bold',
-            color: '#0F172A',
-          })
-          .setOrigin(0.5);
+        const badgeTxt = this.addText(0, -cardH / 2 - 11, 'YOUR TURN!', {
+          fontFamily: 'Fredoka, system-ui, sans-serif',
+          fontSize: '12px',
+          fontStyle: 'bold',
+          color: '#0F172A',
+        }).setOrigin(0.5);
 
         card.add([badgeBg, badgeTxt]);
         card.setScale(1.04);
@@ -1749,15 +1741,14 @@ export class ClassroomWheelScene extends Phaser.Scene {
       const prevScore = this.lastScores[team.id];
       if (typeof prevScore === 'number' && team.score > prevScore) {
         const diff = team.score - prevScore;
-        const floatTxt = this.add
-          .text(cx, centerY - 56, `+${diff}!`, {
-            fontFamily: 'Fredoka, system-ui, sans-serif',
-            fontSize: '30px',
-            fontStyle: 'bold',
-            color: '#4ADE80',
-            stroke: '#0F172A',
-            strokeThickness: 5,
-          })
+        const floatTxt = this.addText(cx, centerY - 56, `+${diff}!`, {
+          fontFamily: 'Fredoka, system-ui, sans-serif',
+          fontSize: '30px',
+          fontStyle: 'bold',
+          color: '#4ADE80',
+          stroke: '#0F172A',
+          strokeThickness: 5,
+        })
           .setOrigin(0.5)
           .setDepth(32);
 
@@ -1792,34 +1783,28 @@ export class ClassroomWheelScene extends Phaser.Scene {
       ? `HOORAY, ${state.solvedByTeamName.toUpperCase()}!`
       : 'PUZZLE SOLVED!';
 
-    const title = this.add
-      .text(0, -92, winnerLine, {
-        fontFamily: 'Fredoka, system-ui, sans-serif',
-        fontSize: '40px',
-        fontStyle: 'bold',
-        color: '#FACC15',
-      })
-      .setOrigin(0.5);
+    const title = this.addText(0, -92, winnerLine, {
+      fontFamily: 'Fredoka, system-ui, sans-serif',
+      fontSize: '40px',
+      fontStyle: 'bold',
+      color: '#FACC15',
+    }).setOrigin(0.5);
 
-    const phrase = this.add
-      .text(0, -36, state.puzzle.phrase, {
-        fontFamily: 'Fredoka, system-ui, sans-serif',
-        fontSize: '30px',
-        fontStyle: 'bold',
-        color: '#FFFFFF',
-        wordWrap: { width: w - 80 },
-        align: 'center',
-      })
-      .setOrigin(0.5);
+    const phrase = this.addText(0, -36, state.puzzle.phrase, {
+      fontFamily: 'Fredoka, system-ui, sans-serif',
+      fontSize: '30px',
+      fontStyle: 'bold',
+      color: '#FFFFFF',
+      wordWrap: { width: w - 80 },
+      align: 'center',
+    }).setOrigin(0.5);
 
-    const sub = this.add
-      .text(0, 8, 'Awesome teamwork! Ready for the next round?', {
-        fontFamily: '"Plus Jakarta Sans", system-ui, sans-serif',
-        fontSize: '17px',
-        fontStyle: 'bold',
-        color: '#86EFAC',
-      })
-      .setOrigin(0.5);
+    const sub = this.addText(0, 8, 'Awesome teamwork! Ready for the next round?', {
+      fontFamily: '"Plus Jakarta Sans", system-ui, sans-serif',
+      fontSize: '17px',
+      fontStyle: 'bold',
+      color: '#86EFAC',
+    }).setOrigin(0.5);
 
     // Interactive NEXT ROUND / PLAY AGAIN button (emerald + gold cartoon styling)
     const isFinalRound = state.roundNumber >= state.totalRounds;
@@ -1834,16 +1819,14 @@ export class ClassroomWheelScene extends Phaser.Scene {
     btnBg.fillRoundedRect(-btnW / 2, -btnH / 2, btnW, btnH, 28);
     btnBg.lineStyle(4, 0xfacc15, 1);
     btnBg.strokeRoundedRect(-btnW / 2, -btnH / 2, btnW, btnH, 28);
-    const btnText = this.add
-      .text(0, 0, btnLabel, {
-        fontFamily: 'Fredoka, system-ui, sans-serif',
-        fontSize: '24px',
-        fontStyle: 'bold',
-        color: '#FFFFFF',
-        stroke: '#0F172A',
-        strokeThickness: 3,
-      })
-      .setOrigin(0.5);
+    const btnText = this.addText(0, 0, btnLabel, {
+      fontFamily: 'Fredoka, system-ui, sans-serif',
+      fontSize: '24px',
+      fontStyle: 'bold',
+      color: '#FFFFFF',
+      stroke: '#0F172A',
+      strokeThickness: 3,
+    }).setOrigin(0.5);
     const btnHit = this.add
       .rectangle(0, 0, btnW, btnH, 0xffffff, 0.001)
       .setInteractive({ useHandCursor: true });
@@ -1882,7 +1865,7 @@ export class ClassroomWheelScene extends Phaser.Scene {
   private burstStarsAt(x: number, y: number, count: number) {
     const emitter = this.add.particles(x, y, 'particle_star', {
       speed: { min: 90, max: 260 },
-      scale: { start: 0.95, end: 0 },
+      scale: { start: 0.48, end: 0 },
       rotate: { min: 0, max: 360 },
       lifespan: 680,
       tint: [0xfef08a, 0xfacc15, 0xffffff, 0x38bdf8, 0xf472b6],

@@ -2,6 +2,7 @@ import React, { useEffect, useImperativeHandle, useRef } from 'react';
 import Phaser from 'phaser';
 import {
   ClassroomWheelScene,
+  STAGE_RENDER_SCALE,
   StageStatePayload,
   StageViewMode,
 } from '../phaser/ClassroomWheelScene';
@@ -95,18 +96,27 @@ export const PhaserStage = React.forwardRef<PhaserStageHandle, PhaserStageProps>
       });
       sceneRef.current = scene;
 
+      const canvasWidth = 1280 * STAGE_RENDER_SCALE;
+      const canvasHeight = 720 * STAGE_RENDER_SCALE;
+
       const game = new Phaser.Game({
         type: Phaser.AUTO,
         parent: mount,
-        width: 1280,
-        height: 720,
+        width: canvasWidth,
+        height: canvasHeight,
         backgroundColor: '#0F172A',
         antialias: true,
+        render: {
+          antialias: true,
+          antialiasGL: true,
+          pixelArt: false,
+          roundPixels: false,
+        },
         scale: {
           mode: Phaser.Scale.FIT,
           autoCenter: Phaser.Scale.CENTER_BOTH,
-          width: 1280,
-          height: 720,
+          width: canvasWidth,
+          height: canvasHeight,
         },
         scene: [scene],
       });
