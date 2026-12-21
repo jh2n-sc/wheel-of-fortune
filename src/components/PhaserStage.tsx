@@ -137,6 +137,7 @@ export const PhaserStage = React.forwardRef<PhaserStageHandle, PhaserStageProps>
             hostMenuCallbacksRef.current.onAdjustTeamScore(teamIndex, delta),
           onResetScores: () => hostMenuCallbacksRef.current.onResetScores(),
           onToggleRequireSpin: () => hostMenuCallbacksRef.current.onToggleRequireSpin(),
+          onToggleFreeVowels: () => hostMenuCallbacksRef.current.onToggleFreeVowels?.(),
           onToggleSound: () => hostMenuCallbacksRef.current.onToggleSound(),
           onToggleFullscreen: () => hostMenuCallbacksRef.current.onToggleFullscreen(),
           onOpenJsonPicker: () => hostMenuCallbacksRef.current.onOpenJsonPicker(),

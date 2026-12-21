@@ -3,11 +3,12 @@ import { SAMPLE_PACKS } from './data/presets';
 import { GamePack, parseGamePackJson } from './types/gamePack';
 import { CreatePanel } from './components/CreatePanel';
 import { PlayPanel } from './components/PlayPanel';
+import { TutorialDemoPanel } from './components/TutorialDemoPanel';
 import { soundEngine } from './utils/sound';
 import { parsePresenterViewFromUrl } from './utils/presenterSync';
 import { Volume2, VolumeX } from 'lucide-react';
 
-type ActivePanel = 'create' | 'play';
+type ActivePanel = 'create' | 'tutorial' | 'play';
 
 const DRAFT_STORAGE_KEY = 'classroom_wof_pack_draft_v1';
 
@@ -43,7 +44,7 @@ export function App() {
   // Keep the sound engine synced with the sound toggle. While the Play panel
   // is mounted it owns audio routing itself (TV vs. laptop ownership for
   // zero-echo dual-screen), so the engine is only driven directly here when
-  // Play mode is not active (e.g. Create Mode).
+  // Play mode is not active (e.g. Create Mode or Tutorial & Demo).
   useEffect(() => {
     if (activePanel === 'play') return;
     soundEngine.setEnabled(soundEnabled);
@@ -73,13 +74,28 @@ export function App() {
             </span>
 
             {/* Zone 2: Clean single-line text links */}
-            <nav className="flex items-center gap-6 sm:gap-8 text-sm font-semibold">
+            <nav className="flex items-center gap-5 sm:gap-8 text-sm font-semibold">
               <button
                 type="button"
                 onClick={() => setActivePanel('create')}
-                className="py-1 border-b-2 border-indigo-600 text-indigo-600 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                className={`py-1 border-b-2 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                  activePanel === 'create'
+                    ? 'border-indigo-600 text-indigo-600'
+                    : 'border-transparent text-slate-600 hover:text-slate-900'
+                }`}
               >
                 Create
+              </button>
+              <button
+                type="button"
+                onClick={() => setActivePanel('tutorial')}
+                className={`py-1 border-b-2 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                  activePanel === 'tutorial'
+                    ? 'border-indigo-600 text-indigo-600'
+                    : 'border-transparent text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                Tutorial &amp; Demo
               </button>
               <button
                 type="button"
@@ -126,11 +142,18 @@ export function App() {
             setActivePanel('play');
           }}
         />
+      ) : activePanel === 'tutorial' ? (
+        <TutorialDemoPanel
+          onGoToPlay={() => setActivePanel('play')}
+          onGoToCreate={() => setActivePanel('create')}
+          soundEnabled={soundEnabled}
+        />
       ) : (
         <PlayPanel
           pack={gamePack}
           onLoadPack={(loadedPack) => setGamePack(loadedPack)}
           onGoToCreate={() => setActivePanel('create')}
+          onGoToTutorial={() => setActivePanel('tutorial')}
           soundEnabled={soundEnabled}
           onToggleSound={toggleSound}
           initialPresenterMode={initialView}

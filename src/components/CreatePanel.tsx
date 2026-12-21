@@ -1,4 +1,4 @@
-import React, { useRef, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import {
   CLASSIC_ELEMENTARY_WEDGES,
   PRESCHOOL_FRIENDLY_WEDGES,
@@ -19,13 +19,17 @@ import {
 import {
   Download,
   Upload,
-  Play,
   Plus,
   Trash2,
   ArrowUp,
   ArrowDown,
   Check,
   AlertCircle,
+  Sparkles,
+  Users,
+  LayoutGrid,
+  Disc,
+  Sliders,
 } from 'lucide-react';
 
 interface CreatePanelProps {
@@ -33,6 +37,8 @@ interface CreatePanelProps {
   onChangePack: (next: GamePack) => void;
   onPlayPack: (pack: GamePack) => void;
 }
+
+type StudioTab = 'show' | 'teams' | 'puzzles' | 'wheel';
 
 const WEDGE_TYPE_OPTIONS: { value: WedgeType; label: string }[] = [
   { value: 'POINTS', label: 'Points' },
@@ -43,12 +49,196 @@ const WEDGE_TYPE_OPTIONS: { value: WedgeType; label: string }[] = [
   { value: 'BANKRUPT', label: 'Bankrupt' },
 ];
 
+function getHexLuminance(hex: string): number {
+  const clean = hex.replace('#', '');
+  const num = parseInt(clean, 16);
+  if (Number.isNaN(num)) return 128;
+  const r = (num >> 16) & 0xff;
+  const g = (num >> 8) & 0xff;
+  const b = num & 0xff;
+  return 0.299 * r + 0.587 * g + 0.114 * b;
+}
+
+function getContrastingTextColor(bgHex: string, preferredHex?: string): string {
+  const bgLum = getHexLuminance(bgHex);
+  const candidate = preferredHex || '#FFFFFF';
+  const candLum = getHexLuminance(candidate);
+  if (Math.abs(bgLum - candLum) >= 85) return candidate;
+  return bgLum > 145 ? '#0F172A' : '#FFFFFF';
+}
+
+function wrapMiniBoardPhrase(phrase: string): string[] {
+  const words = phrase.toUpperCase().trim().split(/\s+/).filter(Boolean);
+  if (words.length === 0) return ['HELLO'];
+  const totalChars = phrase.trim().length;
+  const maxPerLine = totalChars <= 20 ? 14 : totalChars <= 40 ? 16 : 18;
+  const lines: string[] = [];
+  let current = '';
+  for (const word of words) {
+    const candidate = current ? `${current} ${word}` : word;
+    if (candidate.length <= maxPerLine || !current) {
+      current = candidate;
+    } else {
+      lines.push(current);
+      current = word;
+    }
+  }
+  if (current) lines.push(current);
+  return lines.slice(0, 3);
+}
+
+const WheelPreviewSvg: React.FC<{ wedges: WheelWedgeConfig[] }> = ({ wedges }) => {
+  const count = Math.max(1, wedges.length);
+  const sliceDeg = 360 / count;
+  const radius = 150;
+  const cx = 180;
+  const cy = 180;
+
+  const slices = useMemo(() => {
+    return wedges.map((wedge, idx) => {
+      const startDeg = idx * sliceDeg - 90;
+      const endDeg = (idx + 1) * sliceDeg - 90;
+      const midDeg = startDeg + sliceDeg / 2;
+      const startRad = (startDeg * Math.PI) / 180;
+      const endRad = (endDeg * Math.PI) / 180;
+      const midRad = (midDeg * Math.PI) / 180;
+
+      const x1 = cx + Math.cos(startRad) * radius;
+      const y1 = cy + Math.sin(startRad) * radius;
+      const x2 = cx + Math.cos(endRad) * radius;
+      const y2 = cy + Math.sin(endRad) * radius;
+      const largeArc = sliceDeg > 180 ? 1 : 0;
+
+      const path = `M ${cx} ${cy} L ${x1.toFixed(2)} ${y1.toFixed(2)} A ${radius} ${radius} 0 ${largeArc} 1 ${x2.toFixed(2)} ${y2.toFixed(2)} Z`;
+
+      const labelR = 96;
+      const lx = cx + Math.cos(midRad) * labelR;
+      const ly = cy + Math.sin(midRad) * labelR;
+      const pegX = cx + Math.cos(startRad) * (radius - 6);
+      const pegY = cy + Math.sin(startRad) * (radius - 6);
+
+      const textFill = getContrastingTextColor(wedge.color, wedge.textColor);
+      const isLightText = getHexLuminance(textFill) > 145;
+      const strokeFill = isLightText ? '#0F172A' : '#FFFFFF';
+      const fontSize =
+        wedge.label.length > 9 ? 10 : wedge.label.length > 6 ? 12 : wedge.label.length > 4 ? 14 : 16;
+
+      return {
+        id: wedge.id,
+        path,
+        fill: wedge.color,
+        label: wedge.label,
+        lx,
+        ly,
+        midDeg,
+        pegX,
+        pegY,
+        textFill,
+        strokeFill,
+        fontSize,
+      };
+    });
+  }, [wedges, sliceDeg]);
+
+  const bulbs = useMemo(() => {
+    return Array.from({ length: 16 }, (_, idx) => {
+      const rad = ((idx * (360 / 16) - 90) * Math.PI) / 180;
+      return {
+        idx,
+        x: cx + Math.cos(rad) * (radius + 11),
+        y: cy + Math.sin(rad) * (radius + 11),
+      };
+    });
+  }, []);
+
+  return (
+    <svg
+      viewBox="0 0 360 360"
+      className="w-full max-w-[320px] mx-auto drop-shadow-md select-none"
+      role="img"
+      aria-label={`Live preview of ${wedges.length}-slice classroom wheel`}
+    >
+      {/* Outer studio bezel */}
+      <circle cx={cx} cy={cy} r={radius + 20} fill="#1E293B" stroke="#FACC15" strokeWidth={5} />
+      {bulbs.map((b) => (
+        <circle
+          key={b.idx}
+          cx={b.x}
+          cy={b.y}
+          r={4.2}
+          fill={b.idx % 2 === 0 ? '#FEF08A' : '#F59E0B'}
+        />
+      ))}
+
+      {/* Colored wheel wedges */}
+      {slices.map((s) => (
+        <g key={s.id}>
+          <path d={s.path} fill={s.fill} stroke="#FFFFFF" strokeWidth={2.5} />
+          <text
+            x={s.lx}
+            y={s.ly}
+            textAnchor="middle"
+            dominantBaseline="central"
+            transform={`rotate(${s.midDeg.toFixed(1)} ${s.lx.toFixed(1)} ${s.ly.toFixed(1)})`}
+            fill={s.textFill}
+            stroke={s.strokeFill}
+            strokeWidth={3}
+            paintOrder="stroke"
+            fontSize={s.fontSize}
+            fontWeight={800}
+            fontFamily="Fredoka, system-ui, sans-serif"
+          >
+            {s.label}
+          </text>
+        </g>
+      ))}
+
+      {/* Outer pegs */}
+      {slices.map((s) => (
+        <circle
+          key={`peg-${s.id}`}
+          cx={s.pegX}
+          cy={s.pegY}
+          r={3.5}
+          fill="#FFFFFF"
+          stroke="#0F172A"
+          strokeWidth={1.5}
+        />
+      ))}
+
+      {/* Center Spin Hub */}
+      <circle cx={cx} cy={cy} r={34} fill="#FACC15" stroke="#FFFFFF" strokeWidth={4} />
+      <text
+        x={cx}
+        y={cy}
+        textAnchor="middle"
+        dominantBaseline="central"
+        fill="#0F172A"
+        fontSize={14}
+        fontWeight={800}
+        fontFamily="Fredoka, system-ui, sans-serif"
+      >
+        SPIN!
+      </text>
+
+      {/* Top Clapper Pointer */}
+      <polygon
+        points={`${cx - 13},10 ${cx + 13},10 ${cx},42`}
+        fill="#EF4444"
+        stroke="#FFFFFF"
+        strokeWidth={3}
+      />
+    </svg>
+  );
+};
+
 export const CreatePanel: React.FC<CreatePanelProps> = ({
   pack,
   onChangePack,
   onPlayPack,
 }) => {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const [activeTab, setActiveTab] = useState<StudioTab>('show');
   const [notice, setNotice] = useState<{ type: 'success' | 'error'; text: string } | null>(
     null
   );
@@ -86,20 +276,14 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({
   };
 
   const updateAgePreset = (ageLevel: AgePreset) => {
+    const nextVowelCost = pack.vowelCost > 0 ? pack.vowelCost : 150;
     if (ageLevel === 'preschool') {
       onChangePack({
         ...pack,
         ageLevel,
-        freeVowels: true,
+        freeVowels: false,
+        vowelCost: nextVowelCost,
         autoRevealFirstLetter: true,
-        showClueByDefault: true,
-      });
-    } else if (ageLevel === 'early-elementary') {
-      onChangePack({
-        ...pack,
-        ageLevel,
-        freeVowels: true,
-        autoRevealFirstLetter: false,
         showClueByDefault: true,
       });
     } else {
@@ -107,7 +291,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({
         ...pack,
         ageLevel,
         freeVowels: false,
-        vowelCost: 150,
+        vowelCost: nextVowelCost,
         autoRevealFirstLetter: false,
         showClueByDefault: true,
       });
@@ -178,6 +362,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({
 
   const addWedge = () => {
     if (pack.wedges.length >= 16) return;
+    const color = TEAM_COLOR_SWATCHES[pack.wedges.length % TEAM_COLOR_SWATCHES.length];
     onChangePack({
       ...pack,
       wedges: [
@@ -187,8 +372,8 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({
           label: '250',
           type: 'POINTS',
           value: 250,
-          color: TEAM_COLOR_SWATCHES[pack.wedges.length % TEAM_COLOR_SWATCHES.length],
-          textColor: '#FFFFFF',
+          color,
+          textColor: getHexLuminance(color) > 145 ? '#0F172A' : '#FFFFFF',
         },
       ],
     });
@@ -199,21 +384,48 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({
     onChangePack({ ...pack, wedges: pack.wedges.filter((w) => w.id !== id) });
   };
 
+  const tabs: { id: StudioTab; label: string; meta: string; icon: React.ReactNode }[] = [
+    {
+      id: 'show',
+      label: 'Show & Theme',
+      meta: STAGE_THEMES[pack.theme].name,
+      icon: <Sparkles className="w-4 h-4" />,
+    },
+    {
+      id: 'teams',
+      label: 'Teams & Rules',
+      meta: `${pack.teams.length} teams · ${pack.freeVowels ? 'Free vowels' : `-${pack.vowelCost} pts`}`,
+      icon: <Users className="w-4 h-4" />,
+    },
+    {
+      id: 'puzzles',
+      label: 'Puzzle Rounds',
+      meta: `${pack.puzzles.length} ${pack.puzzles.length === 1 ? 'round' : 'rounds'}`,
+      icon: <LayoutGrid className="w-4 h-4" />,
+    },
+    {
+      id: 'wheel',
+      label: 'Wheel Builder',
+      meta: `${pack.wedges.length} slices`,
+      icon: <Disc className="w-4 h-4" />,
+    },
+  ];
+
   return (
-    <main className="mx-auto max-w-[1280px] px-4 sm:px-6 py-8 space-y-8">
-      {/* Page Title & JSON Save/Load Action Bar */}
-      <section className="flex flex-col lg:flex-row lg:items-end justify-between gap-5 pb-6 border-b border-slate-200">
-        <div className="space-y-1.5">
-          <p className="text-sm font-medium text-indigo-600">Teacher Game Builder</p>
-          <h1 className="font-display font-bold text-3xl sm:text-4xl text-slate-900 tracking-tight">
-            Create Classroom Game Settings
+    <main className="mx-auto max-w-[1220px] px-4 sm:px-6 py-7 space-y-6">
+      {/* Compact Studio Header & JSON File Actions */}
+      <section className="flex flex-col md:flex-row md:items-center justify-between gap-4 pb-5 border-b border-slate-200">
+        <div className="space-y-1">
+          <h1 className="font-display font-bold text-2xl sm:text-3xl text-slate-900 tracking-tight">
+            Teacher Game Studio
           </h1>
-          <p className="text-sm sm:text-base text-slate-600 max-w-2xl">
-            Customize themes, teams, wheel slices, and kid-friendly puzzles. Save everything to a <span className="font-mono text-slate-800">.json</span> file to load anytime on the classroom TV.
+          <p className="text-sm text-slate-600">
+            Design your classroom TV show and export a{' '}
+            <span className="font-mono text-slate-800">.json</span> pack to reuse anytime.
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-3 shrink-0">
+        <div className="flex flex-wrap items-center gap-2.5 shrink-0">
           <input
             ref={fileInputRef}
             type="file"
@@ -224,28 +436,27 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({
           <button
             type="button"
             onClick={() => fileInputRef.current?.click()}
-            className="h-11 px-4 rounded-lg bg-white hover:bg-slate-100 text-slate-800 border border-slate-300 font-semibold text-sm flex items-center gap-2 whitespace-nowrap cursor-pointer transition-colors"
+            className="h-10 px-4 rounded-lg bg-white hover:bg-slate-100 text-slate-800 border border-slate-300 font-semibold text-sm flex items-center gap-2 whitespace-nowrap cursor-pointer transition-colors"
           >
             <Upload className="w-4 h-4" />
-            <span>Open .json File</span>
+            <span>Open .json</span>
           </button>
 
           <button
             type="button"
             onClick={handleExportJson}
-            className="h-11 px-4 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white font-semibold text-sm flex items-center gap-2 whitespace-nowrap cursor-pointer transition-colors shadow-xs"
+            className="h-10 px-4 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white font-semibold text-sm flex items-center gap-2 whitespace-nowrap cursor-pointer transition-colors shadow-xs"
           >
             <Download className="w-4 h-4" />
-            <span>Save to .json</span>
+            <span>Save .json</span>
           </button>
 
           <button
             type="button"
             onClick={() => onPlayPack(pack)}
-            className="h-11 px-5 rounded-lg bg-amber-400 hover:bg-amber-300 text-slate-950 font-display font-bold text-sm flex items-center gap-2 whitespace-nowrap cursor-pointer transition-colors shadow-xs"
+            className="h-10 px-4 rounded-lg bg-amber-400 hover:bg-amber-300 text-slate-950 font-display font-bold text-sm whitespace-nowrap cursor-pointer transition-colors shadow-xs"
           >
-            <Play className="w-4 h-4 fill-current" />
-            <span>Play on TV Stage</span>
+            Launch Show
           </button>
         </div>
       </section>
@@ -268,293 +479,427 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({
         </div>
       )}
 
-      {/* Quick Starter Templates Strip */}
-      <section className="space-y-2.5">
-        <div className="flex items-center justify-between">
-          <h2 className="font-display font-bold text-base text-slate-800">
-            Start from a Ready-Made Classroom Pack
-          </h2>
-          <span className="text-xs text-slate-500">
-            Click a pack to pre-fill puzzles and themes
-          </span>
-        </div>
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-          {SAMPLE_PACKS.map((sample) => (
+      {/* Workspace Tab Navigation */}
+      <nav
+        aria-label="Game Studio Sections"
+        className="grid grid-cols-2 lg:grid-cols-4 gap-3"
+      >
+        {tabs.map((tab) => {
+          const isSelected = activeTab === tab.id;
+          return (
             <button
-              key={sample.id}
+              key={tab.id}
               type="button"
-              onClick={() => {
-                onChangePack(sample.pack);
-                showTempNotice('success', `Loaded starter template "${sample.pack.title}".`);
-              }}
-              className="text-left p-4 rounded-xl bg-white hover:bg-amber-50/60 border border-slate-200 hover:border-amber-400 transition-colors cursor-pointer"
+              onClick={() => setActiveTab(tab.id)}
+              className={`text-left p-3.5 rounded-xl border-2 transition-all cursor-pointer flex items-start gap-3 ${
+                isSelected
+                  ? 'bg-indigo-50/70 border-indigo-600 text-indigo-950 shadow-xs'
+                  : 'bg-white border-slate-200 hover:border-slate-300 text-slate-700 hover:bg-slate-50'
+              }`}
             >
-              <p className="font-display font-bold text-sm text-slate-900">{sample.label}</p>
-              <p className="text-xs text-slate-500 mt-1">
-                {sample.pack.puzzles.length} puzzles · {sample.pack.teams.length} teams ·{' '}
-                {STAGE_THEMES[sample.pack.theme].name}
-              </p>
-            </button>
-          ))}
-        </div>
-      </section>
-
-      {/* Main Two-Column Editor Layout */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
-        {/* Left Column: General Settings, Stage Theme, Teams */}
-        <div className="lg:col-span-5 space-y-6">
-          {/* Show Info & Classroom Difficulty */}
-          <section className="rounded-xl bg-white border border-slate-200 p-5 sm:p-6 space-y-5">
-            <h2 className="font-display font-bold text-lg text-slate-900">
-              1. Show Title & Age Settings
-            </h2>
-
-            <div className="space-y-1.5">
-              <label htmlFor="pack-title" className="block text-xs font-semibold text-slate-700">
-                Game Show Title (displayed on TV)
-              </label>
-              <input
-                id="pack-title"
-                type="text"
-                value={pack.title}
-                onChange={(e) => onChangePack({ ...pack, title: e.target.value })}
-                maxLength={48}
-                placeholder="e.g., Grade 1 Phonics & Animals Show"
-                className="w-full h-11 rounded-lg border border-slate-300 px-3.5 text-sm text-slate-900 focus:outline-none focus:border-indigo-500"
-              />
-            </div>
-
-            <div className="space-y-2">
-              <span className="block text-xs font-semibold text-slate-700">
-                Age Level Preset
+              <span
+                className={`mt-0.5 p-2 rounded-lg shrink-0 ${
+                  isSelected ? 'bg-indigo-600 text-white' : 'bg-slate-100 text-slate-600'
+                }`}
+              >
+                {tab.icon}
               </span>
-              <div className="grid grid-cols-3 gap-1.5 p-1 rounded-lg bg-slate-100">
-                {[
-                  { id: 'preschool' as const, label: 'Preschool' },
-                  { id: 'early-elementary' as const, label: 'Grades 1–2' },
-                  { id: 'elementary' as const, label: 'Grades 3–5' },
-                ].map((opt) => (
-                  <button
-                    key={opt.id}
-                    type="button"
-                    onClick={() => updateAgePreset(opt.id)}
-                    className={`py-2 px-2 rounded-md text-xs font-semibold whitespace-nowrap cursor-pointer transition-colors ${
-                      pack.ageLevel === opt.id
-                        ? 'bg-white text-indigo-700 shadow-xs'
-                        : 'text-slate-600 hover:text-slate-900'
-                    }`}
-                  >
-                    {opt.label}
-                  </button>
-                ))}
+              <span className="min-w-0">
+                <span className="block font-display font-bold text-sm leading-tight truncate">
+                  {tab.label}
+                </span>
+                <span className="block text-xs text-slate-500 mt-0.5 truncate">{tab.meta}</span>
+              </span>
+            </button>
+          );
+        })}
+      </nav>
+
+      {/* TAB 1: SHOW & THEME */}
+      {activeTab === 'show' && (
+        <div className="space-y-6">
+          {/* Starter Classroom Packs */}
+          <section className="rounded-xl bg-white border border-slate-200 p-5 sm:p-6 space-y-3.5">
+            <div className="flex flex-wrap items-baseline justify-between gap-2">
+              <h2 className="font-display font-bold text-lg text-slate-900">
+                Quick-Start Classroom Packs
+              </h2>
+              <span className="text-xs text-slate-500">
+                Pre-fills puzzles, teams, theme, and wheel in one click
+              </span>
+            </div>
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+              {SAMPLE_PACKS.map((sample) => (
+                <button
+                  key={sample.id}
+                  type="button"
+                  onClick={() => {
+                    onChangePack(sample.pack);
+                    showTempNotice('success', `Loaded starter pack "${sample.pack.title}".`);
+                  }}
+                  className="text-left p-4 rounded-xl bg-slate-50 hover:bg-amber-50/70 border border-slate-200 hover:border-amber-400 transition-colors cursor-pointer"
+                >
+                  <p className="font-display font-bold text-sm text-slate-900">{sample.label}</p>
+                  <p className="text-xs text-slate-600 mt-1">
+                    {sample.pack.puzzles.length} puzzles · {sample.pack.teams.length} teams ·{' '}
+                    {STAGE_THEMES[sample.pack.theme].name}
+                  </p>
+                </button>
+              ))}
+            </div>
+          </section>
+
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+            {/* Show Title & Age Level */}
+            <section className="lg:col-span-5 rounded-xl bg-white border border-slate-200 p-5 sm:p-6 space-y-5">
+              <h2 className="font-display font-bold text-lg text-slate-900">
+                Show Title & Grade Level
+              </h2>
+
+              <div className="space-y-1.5">
+                <label htmlFor="pack-title" className="block text-xs font-semibold text-slate-700">
+                  TV Marquee Title
+                </label>
+                <input
+                  id="pack-title"
+                  type="text"
+                  value={pack.title}
+                  onChange={(e) => onChangePack({ ...pack, title: e.target.value })}
+                  maxLength={48}
+                  placeholder="e.g., Grade 1 Phonics & Animals Show"
+                  className="w-full h-11 rounded-lg border border-slate-300 px-3.5 text-sm text-slate-900 focus:outline-none focus:border-indigo-500"
+                />
               </div>
-            </div>
 
-            <div className="space-y-3 pt-2 border-t border-slate-100">
-              <label className="flex items-start gap-3 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={pack.freeVowels}
-                  onChange={(e) => onChangePack({ ...pack, freeVowels: e.target.checked })}
-                  className="mt-0.5 h-4 w-4 rounded accent-indigo-600"
-                />
-                <span className="text-sm text-slate-700">
-                  <strong className="text-slate-900">Free Vowels (Kid-Friendly):</strong> Students can guess A, E, I, O, U without subtracting points.
+              <div className="space-y-2.5">
+                <span className="block text-xs font-semibold text-slate-700">
+                  Age Level Preset
                 </span>
-              </label>
-
-              {!pack.freeVowels && (
-                <div className="pl-7 flex items-center gap-3">
-                  <label htmlFor="vowel-cost" className="text-xs font-medium text-slate-600">
-                    Vowel Point Cost
-                  </label>
-                  <input
-                    id="vowel-cost"
-                    type="number"
-                    min={0}
-                    max={500}
-                    step={50}
-                    value={pack.vowelCost}
-                    onChange={(e) =>
-                      onChangePack({ ...pack, vowelCost: Math.max(0, Number(e.target.value) || 0) })
-                    }
-                    className="w-24 h-9 rounded-md border border-slate-300 px-2.5 text-sm font-mono tabular-nums"
-                  />
+                <div className="space-y-2">
+                  {[
+                    {
+                      id: 'preschool' as const,
+                      label: 'Preschool (Ages 3–5)',
+                      desc: 'Auto-reveals the first letter & shows clues for early readers.',
+                    },
+                    {
+                      id: 'early-elementary' as const,
+                      label: 'Grades 1–2 (Ages 6–8)',
+                      desc: 'Balanced classroom pace with clues enabled by default.',
+                    },
+                    {
+                      id: 'elementary' as const,
+                      label: 'Grades 3–5 (Ages 8–11)',
+                      desc: 'Classic TV game-show rules with full puzzle discovery.',
+                    },
+                  ].map((opt) => {
+                    const active = pack.ageLevel === opt.id;
+                    return (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => updateAgePreset(opt.id)}
+                        className={`w-full text-left p-3 rounded-lg border transition-colors cursor-pointer ${
+                          active
+                            ? 'bg-indigo-50 border-indigo-500 text-indigo-950'
+                            : 'bg-slate-50 border-slate-200 hover:border-slate-300 text-slate-800'
+                        }`}
+                      >
+                        <div className="flex items-center justify-between">
+                          <span className="font-semibold text-sm">{opt.label}</span>
+                          {active && <Check className="w-4 h-4 text-indigo-600" />}
+                        </div>
+                        <p className="text-xs text-slate-600 mt-0.5">{opt.desc}</p>
+                      </button>
+                    );
+                  })}
                 </div>
-              )}
+              </div>
+            </section>
 
-              <label className="flex items-start gap-3 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={pack.autoRevealFirstLetter}
-                  onChange={(e) =>
-                    onChangePack({ ...pack, autoRevealFirstLetter: e.target.checked })
-                  }
-                  className="mt-0.5 h-4 w-4 rounded accent-indigo-600"
-                />
-                <span className="text-sm text-slate-700">
-                  <strong className="text-slate-900">Auto-Reveal First Letter:</strong> Starts each round with the opening letter open for early readers.
-                </span>
-              </label>
+            {/* TV Stage Theme Picker */}
+            <section className="lg:col-span-7 rounded-xl bg-white border border-slate-200 p-5 sm:p-6 space-y-4">
+              <div>
+                <h2 className="font-display font-bold text-lg text-slate-900">TV Stage Theme</h2>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  Choose the illustrated TV game-show studio backdrop shown to students.
+                </p>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                {(Object.keys(STAGE_THEMES) as StageThemeId[]).map((themeId) => {
+                  const theme = STAGE_THEMES[themeId];
+                  const selected = pack.theme === themeId;
+                  return (
+                    <button
+                      key={themeId}
+                      type="button"
+                      onClick={() => onChangePack({ ...pack, theme: themeId })}
+                      className={`group rounded-xl overflow-hidden border-2 text-left transition-all cursor-pointer ${
+                        selected
+                          ? 'border-indigo-600 ring-2 ring-indigo-200'
+                          : 'border-slate-200 hover:border-slate-400'
+                      }`}
+                    >
+                      <div className="aspect-video w-full bg-slate-900 overflow-hidden relative">
+                        <img
+                          src={theme.imageUrl}
+                          alt={`${theme.name} stage preview`}
+                          referrerPolicy="no-referrer"
+                          className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-200"
+                        />
+                        {selected && (
+                          <span className="absolute top-2.5 right-2.5 h-7 w-7 rounded-full bg-indigo-600 text-white flex items-center justify-center shadow-sm">
+                            <Check className="w-4 h-4" />
+                          </span>
+                        )}
+                      </div>
+                      <div className="p-3 bg-white">
+                        <p className="font-display font-bold text-sm text-slate-900">
+                          {theme.name}
+                        </p>
+                        <p className="text-xs text-slate-500 line-clamp-1 mt-0.5">
+                          {theme.tagline}
+                        </p>
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            </section>
+          </div>
+        </div>
+      )}
 
-              <label className="flex items-start gap-3 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={pack.showClueByDefault}
-                  onChange={(e) =>
-                    onChangePack({ ...pack, showClueByDefault: e.target.checked })
-                  }
-                  className="mt-0.5 h-4 w-4 rounded accent-indigo-600"
-                />
-                <span className="text-sm text-slate-700">
-                  <strong className="text-slate-900">Show Clue on TV Board:</strong> Displays each puzzle's teacher hint ribbon automatically.
-                </span>
-              </label>
-            </div>
-          </section>
-
-          {/* Colorful TV Stage Theme Picker */}
-          <section className="rounded-xl bg-white border border-slate-200 p-5 sm:p-6 space-y-4">
-            <h2 className="font-display font-bold text-lg text-slate-900">
-              2. TV Stage Theme
-            </h2>
-            <div className="grid grid-cols-2 gap-3">
-              {(Object.keys(STAGE_THEMES) as StageThemeId[]).map((themeId) => {
-                const theme = STAGE_THEMES[themeId];
-                const selected = pack.theme === themeId;
-                return (
-                  <button
-                    key={themeId}
-                    type="button"
-                    onClick={() => onChangePack({ ...pack, theme: themeId })}
-                    className={`group rounded-xl overflow-hidden border-2 text-left transition-all cursor-pointer ${
-                      selected
-                        ? 'border-indigo-600 ring-2 ring-indigo-200'
-                        : 'border-slate-200 hover:border-slate-400'
-                    }`}
-                  >
-                    <div className="aspect-video w-full bg-slate-900 overflow-hidden relative">
-                      <img
-                        src={theme.imageUrl}
-                        alt={`${theme.name} stage preview`}
-                        referrerPolicy="no-referrer"
-                        className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-200"
-                      />
-                    </div>
-                    <div className="p-2.5 bg-white">
-                      <p className="font-display font-bold text-sm text-slate-900">
-                        {theme.name}
-                      </p>
-                      <p className="text-xs text-slate-500 line-clamp-1 mt-0.5">
-                        {theme.tagline}
-                      </p>
-                    </div>
-                  </button>
-                );
-              })}
-            </div>
-          </section>
-
-          {/* Classroom Teams */}
-          <section className="rounded-xl bg-white border border-slate-200 p-5 sm:p-6 space-y-4">
-            <div className="flex items-center justify-between">
+      {/* TAB 2: TEAMS & RULES */}
+      {activeTab === 'teams' && (
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+          {/* Teams Editor */}
+          <section className="lg:col-span-7 rounded-xl bg-white border border-slate-200 p-5 sm:p-6 space-y-4">
+            <div className="flex items-center justify-between gap-3">
               <div>
                 <h2 className="font-display font-bold text-lg text-slate-900">
-                  3. Classroom Teams
+                  Classroom Teams ({pack.teams.length}/4)
                 </h2>
                 <p className="text-xs text-slate-500">
-                  1 to 4 student groups shown as podiums on the TV.
+                  Each team gets a colorful animated podium along the bottom of the TV stage.
                 </p>
               </div>
               <button
                 type="button"
                 disabled={pack.teams.length >= 4}
                 onClick={addTeam}
-                className="h-9 px-3 rounded-lg bg-slate-100 hover:bg-slate-200 disabled:opacity-40 text-slate-800 text-xs font-semibold flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+                className="h-9 px-3.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 disabled:opacity-40 text-white text-xs font-semibold flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
               >
-                <Plus className="w-3.5 h-3.5" />
+                <Plus className="w-4 h-4" />
                 <span>Add Team</span>
               </button>
             </div>
 
-            <div className="space-y-2.5">
+            <div className="space-y-3">
               {pack.teams.map((team, idx) => (
-                <div key={team.id} className="flex items-center gap-2.5">
-                  <input
-                    type="color"
-                    aria-label={`Color for ${team.name}`}
-                    value={team.color}
-                    onChange={(e) =>
-                      onChangePack({
-                        ...pack,
-                        teams: pack.teams.map((t) =>
-                          t.id === team.id ? { ...t, color: e.target.value } : t
-                        ),
-                      })
-                    }
-                    className="h-10 w-10 rounded-lg border border-slate-300 cursor-pointer shrink-0 p-0.5 bg-white"
-                  />
-                  <input
-                    type="text"
-                    value={team.name}
-                    maxLength={20}
-                    onChange={(e) =>
-                      onChangePack({
-                        ...pack,
-                        teams: pack.teams.map((t) =>
-                          t.id === team.id ? { ...t, name: e.target.value } : t
-                        ),
-                      })
-                    }
-                    placeholder={`Team ${idx + 1}`}
-                    className="flex-1 h-10 rounded-lg border border-slate-300 px-3 text-sm text-slate-900 focus:outline-none focus:border-indigo-500"
-                  />
-                  <button
-                    type="button"
-                    disabled={pack.teams.length <= 1}
-                    onClick={() => removeTeam(team.id)}
-                    aria-label={`Remove ${team.name}`}
-                    className="h-10 w-10 rounded-lg border border-slate-200 hover:bg-rose-50 hover:text-rose-600 hover:border-rose-200 disabled:opacity-30 flex items-center justify-center text-slate-500 cursor-pointer shrink-0"
-                  >
-                    <Trash2 className="w-4 h-4" />
-                  </button>
+                <div
+                  key={team.id}
+                  className="p-4 rounded-xl bg-slate-50 border border-slate-200 space-y-3"
+                >
+                  <div className="flex items-center gap-3">
+                    <input
+                      type="color"
+                      aria-label={`Color for ${team.name}`}
+                      value={team.color}
+                      onChange={(e) =>
+                        onChangePack({
+                          ...pack,
+                          teams: pack.teams.map((t) =>
+                            t.id === team.id ? { ...t, color: e.target.value } : t
+                          ),
+                        })
+                      }
+                      className="h-10 w-10 rounded-lg border border-slate-300 cursor-pointer shrink-0 p-0.5 bg-white"
+                    />
+                    <input
+                      type="text"
+                      value={team.name}
+                      maxLength={20}
+                      onChange={(e) =>
+                        onChangePack({
+                          ...pack,
+                          teams: pack.teams.map((t) =>
+                            t.id === team.id ? { ...t, name: e.target.value } : t
+                          ),
+                        })
+                      }
+                      placeholder={`Team ${idx + 1}`}
+                      className="flex-1 h-10 rounded-lg bg-white border border-slate-300 px-3.5 text-sm font-semibold text-slate-900 focus:outline-none focus:border-indigo-500"
+                    />
+                    <button
+                      type="button"
+                      disabled={pack.teams.length <= 1}
+                      onClick={() => removeTeam(team.id)}
+                      aria-label={`Remove ${team.name}`}
+                      className="h-10 w-10 rounded-lg border border-slate-200 bg-white hover:bg-rose-50 hover:text-rose-600 hover:border-rose-200 disabled:opacity-30 flex items-center justify-center text-slate-500 cursor-pointer shrink-0"
+                    >
+                      <Trash2 className="w-4 h-4" />
+                    </button>
+                  </div>
+
+                  {/* Quick Team Color Swatches */}
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <span className="text-[11px] font-medium text-slate-500 mr-1">
+                      Quick colors:
+                    </span>
+                    {TEAM_COLOR_SWATCHES.map((swatch) => {
+                      const isCurrent = team.color.toLowerCase() === swatch.toLowerCase();
+                      return (
+                        <button
+                          key={swatch}
+                          type="button"
+                          aria-label={`Set ${team.name} color to ${swatch}`}
+                          onClick={() =>
+                            onChangePack({
+                              ...pack,
+                              teams: pack.teams.map((t) =>
+                                t.id === team.id ? { ...t, color: swatch } : t
+                              ),
+                            })
+                          }
+                          className={`h-6 w-6 rounded-full flex items-center justify-center cursor-pointer transition-transform hover:scale-110 ${
+                            isCurrent ? 'ring-2 ring-offset-1 ring-slate-900' : ''
+                          }`}
+                        >
+                          <svg viewBox="0 0 24 24" className="w-6 h-6">
+                            <circle cx="12" cy="12" r="11" fill={swatch} />
+                          </svg>
+                        </button>
+                      );
+                    })}
+                  </div>
                 </div>
               ))}
             </div>
           </section>
-        </div>
 
-        {/* Right Column: Puzzles Editor & Wheel Slices Editor */}
-        <div className="lg:col-span-7 space-y-6">
-          {/* Puzzles List */}
-          <section className="rounded-xl bg-white border border-slate-200 p-5 sm:p-6 space-y-4">
-            <div className="flex items-center justify-between gap-3">
-              <div>
-                <h2 className="font-display font-bold text-lg text-slate-900">
-                  4. Puzzle Rounds ({pack.puzzles.length})
-                </h2>
-                <p className="text-xs text-slate-500">
-                  Keep phrases short (1–3 words) for preschool and early readers.
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={addPuzzle}
-                className="h-9 px-3.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
-              >
-                <Plus className="w-4 h-4" />
-                <span>Add Puzzle</span>
-              </button>
+          {/* Classroom Rules */}
+          <section className="lg:col-span-5 rounded-xl bg-white border border-slate-200 p-5 sm:p-6 space-y-5">
+            <div className="flex items-center gap-2">
+              <Sliders className="w-4 h-4 text-indigo-600" />
+              <h2 className="font-display font-bold text-lg text-slate-900">Classroom Rules</h2>
             </div>
 
-            <div className="space-y-3">
-              {pack.puzzles.map((puzzle, index) => (
+            <div className="space-y-4">
+              <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 space-y-3">
+                <label className="flex items-start gap-3 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={!pack.freeVowels}
+                    onChange={(e) => {
+                      const paid = e.target.checked;
+                      onChangePack({
+                        ...pack,
+                        freeVowels: !paid,
+                        vowelCost: paid && pack.vowelCost <= 0 ? 150 : pack.vowelCost,
+                      });
+                    }}
+                    className="mt-1 h-4 w-4 rounded accent-indigo-600"
+                  />
+                  <span className="text-sm text-slate-700">
+                    <strong className="block text-slate-900">Paid Vowels (A, E, I, O, U)</strong>
+                    Teams spend points to buy vowels. Vowels automatically lock when a team does not
+                    have enough points.
+                  </span>
+                </label>
+
+                {!pack.freeVowels && (
+                  <div className="pl-7 flex items-center gap-3 pt-1">
+                    <label htmlFor="vowel-cost" className="text-xs font-semibold text-slate-700">
+                      Vowel Cost (pts)
+                    </label>
+                    <input
+                      id="vowel-cost"
+                      type="number"
+                      min={50}
+                      max={500}
+                      step={50}
+                      value={pack.vowelCost}
+                      onChange={(e) =>
+                        onChangePack({
+                          ...pack,
+                          vowelCost: Math.max(0, Number(e.target.value) || 0),
+                        })
+                      }
+                      className="w-24 h-9 rounded-lg bg-white border border-slate-300 px-3 text-sm font-mono font-bold tabular-nums text-slate-900"
+                    />
+                  </div>
+                )}
+              </div>
+
+              <label className="flex items-start gap-3 p-4 rounded-xl bg-slate-50 border border-slate-200 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={pack.autoRevealFirstLetter}
+                  onChange={(e) =>
+                    onChangePack({ ...pack, autoRevealFirstLetter: e.target.checked })
+                  }
+                  className="mt-1 h-4 w-4 rounded accent-indigo-600"
+                />
+                <span className="text-sm text-slate-700">
+                  <strong className="block text-slate-900">Auto-Reveal First Letter</strong>
+                  Opens the starting letter at the beginning of each round to help preschool &amp;
+                  early readers.
+                </span>
+              </label>
+
+              <label className="flex items-start gap-3 p-4 rounded-xl bg-slate-50 border border-slate-200 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={pack.showClueByDefault}
+                  onChange={(e) =>
+                    onChangePack({ ...pack, showClueByDefault: e.target.checked })
+                  }
+                  className="mt-1 h-4 w-4 rounded accent-indigo-600"
+                />
+                <span className="text-sm text-slate-700">
+                  <strong className="block text-slate-900">Show Teacher Clue on TV</strong>
+                  Displays the kid-friendly hint ribbon under the puzzle board automatically.
+                </span>
+              </label>
+            </div>
+          </section>
+        </div>
+      )}
+
+      {/* TAB 3: PUZZLE ROUNDS */}
+      {activeTab === 'puzzles' && (
+        <section className="rounded-xl bg-white border border-slate-200 p-5 sm:p-6 space-y-5">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h2 className="font-display font-bold text-lg text-slate-900">
+                Puzzle Rounds ({pack.puzzles.length})
+              </h2>
+              <p className="text-xs text-slate-500">
+                Keep phrases short (1–3 words) for preschool &amp; early elementary readers. Each
+                card previews how your phrase fits on the TV board.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={addPuzzle}
+              className="h-10 px-4 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-semibold flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+            >
+              <Plus className="w-4 h-4" />
+              <span>Add Puzzle Round</span>
+            </button>
+          </div>
+
+          <div className="space-y-4">
+            {pack.puzzles.map((puzzle, index) => {
+              const previewLines = wrapMiniBoardPhrase(puzzle.phrase);
+              return (
                 <div
                   key={puzzle.id}
-                  className="rounded-lg bg-slate-50 border border-slate-200 p-4 space-y-3"
+                  className="rounded-xl bg-slate-50 border border-slate-200 p-4 sm:p-5 space-y-4"
                 >
                   <div className="flex items-center justify-between gap-2">
-                    <span className="font-mono tabular-nums text-xs font-bold text-slate-500">
+                    <span className="font-display font-bold text-sm text-indigo-700">
                       Round {index + 1}
                     </span>
                     <div className="flex items-center gap-1">
@@ -563,7 +908,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({
                         disabled={index === 0}
                         onClick={() => movePuzzle(index, -1)}
                         aria-label="Move round up"
-                        className="p-1.5 rounded text-slate-500 hover:bg-slate-200 disabled:opacity-30 cursor-pointer"
+                        className="p-1.5 rounded-md bg-white border border-slate-200 text-slate-600 hover:bg-slate-100 disabled:opacity-30 cursor-pointer"
                       >
                         <ArrowUp className="w-3.5 h-3.5" />
                       </button>
@@ -572,7 +917,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({
                         disabled={index === pack.puzzles.length - 1}
                         onClick={() => movePuzzle(index, 1)}
                         aria-label="Move round down"
-                        className="p-1.5 rounded text-slate-500 hover:bg-slate-200 disabled:opacity-30 cursor-pointer"
+                        className="p-1.5 rounded-md bg-white border border-slate-200 text-slate-600 hover:bg-slate-100 disabled:opacity-30 cursor-pointer"
                       >
                         <ArrowDown className="w-3.5 h-3.5" />
                       </button>
@@ -581,131 +926,193 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({
                         disabled={pack.puzzles.length <= 1}
                         onClick={() => removePuzzle(puzzle.id)}
                         aria-label="Delete round"
-                        className="p-1.5 rounded text-slate-500 hover:bg-rose-100 hover:text-rose-600 disabled:opacity-30 cursor-pointer"
+                        className="p-1.5 rounded-md bg-white border border-slate-200 text-slate-500 hover:bg-rose-50 hover:text-rose-600 hover:border-rose-200 disabled:opacity-30 cursor-pointer"
                       >
                         <Trash2 className="w-3.5 h-3.5" />
                       </button>
                     </div>
                   </div>
 
-                  <div className="grid grid-cols-1 sm:grid-cols-12 gap-3">
-                    <div className="sm:col-span-4 space-y-1">
-                      <label className="block text-[11px] font-semibold text-slate-600">
-                        Category
-                      </label>
-                      <input
-                        type="text"
-                        value={puzzle.category}
-                        maxLength={28}
-                        onChange={(e) =>
-                          updatePuzzle(puzzle.id, { category: e.target.value })
-                        }
-                        placeholder="e.g., Friendly Animal"
-                        className="w-full h-10 rounded-lg bg-white border border-slate-300 px-3 text-sm text-slate-900 focus:outline-none focus:border-indigo-500"
-                      />
-                    </div>
-                    <div className="sm:col-span-8 space-y-1">
-                      <label className="block text-[11px] font-semibold text-slate-600">
-                        Hidden Word / Phrase
-                      </label>
-                      <input
-                        type="text"
-                        value={puzzle.phrase}
-                        maxLength={40}
-                        onChange={(e) =>
-                          updatePuzzle(puzzle.id, {
-                            phrase: e.target.value
-                              .toUpperCase()
-                              .replace(/[^A-Z0-9\s!?'-]/g, ''),
-                          })
-                        }
-                        placeholder="e.g., HAPPY DOG"
-                        className="w-full h-10 rounded-lg bg-white border border-slate-300 px-3 text-sm font-mono font-bold tracking-wide text-slate-900 focus:outline-none focus:border-indigo-500"
-                      />
-                    </div>
-                  </div>
+                  <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-center">
+                    <div className="lg:col-span-7 space-y-3">
+                      <div className="grid grid-cols-1 sm:grid-cols-12 gap-3">
+                        <div className="sm:col-span-5 space-y-1">
+                          <label className="block text-xs font-semibold text-slate-600">
+                            Category
+                          </label>
+                          <input
+                            type="text"
+                            value={puzzle.category}
+                            maxLength={28}
+                            onChange={(e) =>
+                              updatePuzzle(puzzle.id, { category: e.target.value })
+                            }
+                            placeholder="e.g., Friendly Animal"
+                            className="w-full h-10 rounded-lg bg-white border border-slate-300 px-3 text-sm text-slate-900 focus:outline-none focus:border-indigo-500"
+                          />
+                        </div>
+                        <div className="sm:col-span-7 space-y-1">
+                          <label className="block text-xs font-semibold text-slate-600">
+                            Hidden Word / Phrase
+                          </label>
+                          <input
+                            type="text"
+                            value={puzzle.phrase}
+                            maxLength={40}
+                            onChange={(e) =>
+                              updatePuzzle(puzzle.id, {
+                                phrase: e.target.value
+                                  .toUpperCase()
+                                  .replace(/[^A-Z0-9\s!?'-]/g, ''),
+                              })
+                            }
+                            placeholder="e.g., HAPPY DOG"
+                            className="w-full h-10 rounded-lg bg-white border border-slate-300 px-3 text-sm font-mono font-bold tracking-wide text-slate-900 focus:outline-none focus:border-indigo-500"
+                          />
+                        </div>
+                      </div>
 
-                  <div className="space-y-1">
-                    <label className="block text-[11px] font-semibold text-slate-600">
-                      Kid-Friendly Clue (optional)
-                    </label>
-                    <input
-                      type="text"
-                      value={puzzle.clue}
-                      maxLength={85}
-                      onChange={(e) => updatePuzzle(puzzle.id, { clue: e.target.value })}
-                      placeholder="e.g., A furry friend that loves to wag its tail!"
-                      className="w-full h-9 rounded-lg bg-white border border-slate-300 px-3 text-sm text-slate-700 focus:outline-none focus:border-indigo-500"
-                    />
+                      <div className="space-y-1">
+                        <label className="block text-xs font-semibold text-slate-600">
+                          Kid-Friendly Clue (optional)
+                        </label>
+                        <input
+                          type="text"
+                          value={puzzle.clue}
+                          maxLength={85}
+                          onChange={(e) => updatePuzzle(puzzle.id, { clue: e.target.value })}
+                          placeholder="e.g., A furry friend that loves to wag its tail!"
+                          className="w-full h-9 rounded-lg bg-white border border-slate-300 px-3 text-sm text-slate-700 focus:outline-none focus:border-indigo-500"
+                        />
+                      </div>
+                    </div>
+
+                    {/* Live Mini TV Board Tile Preview */}
+                    <div className="lg:col-span-5 rounded-xl bg-slate-900 border-2 border-amber-400/70 p-3.5 space-y-2">
+                      <p className="text-[11px] font-display font-bold text-amber-300 uppercase tracking-wider text-center truncate">
+                        {puzzle.category || 'CATEGORY'}
+                      </p>
+                      <div className="space-y-1.5 py-1">
+                        {previewLines.map((line, lIdx) => (
+                          <div key={lIdx} className="flex items-center justify-center gap-1 flex-wrap">
+                            {line.split('').map((ch, cIdx) =>
+                              ch === ' ' ? (
+                                <span key={cIdx} className="w-2.5" />
+                              ) : (
+                                <span
+                                  key={cIdx}
+                                  className="w-6 h-7 rounded bg-white text-slate-900 font-display font-bold text-xs flex items-center justify-center border-b-2 border-sky-400"
+                                >
+                                  {ch}
+                                </span>
+                              )
+                            )}
+                          </div>
+                        ))}
+                      </div>
+                    </div>
                   </div>
                 </div>
-              ))}
-            </div>
-          </section>
+              );
+            })}
+          </div>
+        </section>
+      )}
 
-          {/* Wheel Wedges Customizer */}
-          <section className="rounded-xl bg-white border border-slate-200 p-5 sm:p-6 space-y-4">
+      {/* TAB 4: WHEEL BUILDER WITH LIVE SVG PREVIEW */}
+      {activeTab === 'wheel' && (
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+          {/* Left Sticky Live Wheel Preview */}
+          <aside className="lg:col-span-5 lg:sticky lg:top-24 rounded-xl bg-white border border-slate-200 p-5 sm:p-6 space-y-4">
+            <div className="text-center space-y-1">
+              <h2 className="font-display font-bold text-lg text-slate-900">
+                Live Wheel Preview
+              </h2>
+              <p className="text-xs text-slate-500">
+                {pack.wedges.length} slices · Auto-contrast labels match your TV stage
+              </p>
+            </div>
+
+            <WheelPreviewSvg wedges={pack.wedges} />
+
+            <div className="grid grid-cols-2 gap-2 pt-2 border-t border-slate-100">
+              <button
+                type="button"
+                onClick={() => {
+                  onChangePack({ ...pack, wedges: PRESCHOOL_FRIENDLY_WEDGES });
+                  showTempNotice('success', 'Applied Preschool-Friendly wheel slices.');
+                }}
+                className="h-9 px-3 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-semibold cursor-pointer whitespace-nowrap"
+              >
+                Preschool Preset
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  onChangePack({ ...pack, wedges: CLASSIC_ELEMENTARY_WEDGES });
+                  showTempNotice('success', 'Applied Classic Elementary wheel slices.');
+                }}
+                className="h-9 px-3 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-semibold cursor-pointer whitespace-nowrap"
+              >
+                Classic Preset
+              </button>
+            </div>
+          </aside>
+
+          {/* Right Spacious Slice Editor */}
+          <section className="lg:col-span-7 rounded-xl bg-white border border-slate-200 p-5 sm:p-6 space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
                 <h2 className="font-display font-bold text-lg text-slate-900">
-                  5. Wheel Wedges ({pack.wedges.length})
+                  Wheel Slices ({pack.wedges.length}/16)
                 </h2>
                 <p className="text-xs text-slate-500">
-                  6 to 16 slices. Use Preschool Preset to avoid harsh Bankrupt wedges.
+                  Use 6 to 16 slices. Colors and labels update the preview immediately.
                 </p>
               </div>
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() =>
-                    onChangePack({ ...pack, wedges: PRESCHOOL_FRIENDLY_WEDGES })
-                  }
-                  className="h-8 px-2.5 rounded-md bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold cursor-pointer whitespace-nowrap"
-                >
-                  Preschool Preset
-                </button>
-                <button
-                  type="button"
-                  onClick={() =>
-                    onChangePack({ ...pack, wedges: CLASSIC_ELEMENTARY_WEDGES })
-                  }
-                  className="h-8 px-2.5 rounded-md bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold cursor-pointer whitespace-nowrap"
-                >
-                  Classic Preset
-                </button>
-                <button
-                  type="button"
-                  disabled={pack.wedges.length >= 16}
-                  onClick={addWedge}
-                  className="h-8 px-2.5 rounded-md bg-indigo-50 hover:bg-indigo-100 text-indigo-700 disabled:opacity-40 text-xs font-semibold flex items-center gap-1 cursor-pointer whitespace-nowrap"
-                >
-                  <Plus className="w-3.5 h-3.5" />
-                  <span>Add Slice</span>
-                </button>
-              </div>
+              <button
+                type="button"
+                disabled={pack.wedges.length >= 16}
+                onClick={addWedge}
+                className="h-9 px-3.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 disabled:opacity-40 text-white text-xs font-semibold flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+              >
+                <Plus className="w-4 h-4" />
+                <span>Add Slice</span>
+              </button>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-              {pack.wedges.map((wedge) => (
+            <div className="space-y-2.5">
+              {pack.wedges.map((wedge, idx) => (
                 <div
                   key={wedge.id}
-                  className="flex items-center gap-2 p-2 rounded-lg bg-slate-50 border border-slate-200"
+                  className="flex flex-wrap sm:flex-nowrap items-center gap-2.5 p-3 rounded-xl bg-slate-50 border border-slate-200"
                 >
+                  <span className="font-mono text-xs font-semibold text-slate-400 w-5 text-center shrink-0">
+                    {idx + 1}
+                  </span>
                   <input
                     type="color"
                     aria-label={`Color for ${wedge.label}`}
                     value={wedge.color}
-                    onChange={(e) => updateWedge(wedge.id, { color: e.target.value })}
-                    className="h-9 w-9 rounded border border-slate-300 cursor-pointer shrink-0 p-0.5 bg-white"
+                    onChange={(e) => {
+                      const nextColor = e.target.value;
+                      updateWedge(wedge.id, {
+                        color: nextColor,
+                        textColor: getHexLuminance(nextColor) > 145 ? '#0F172A' : '#FFFFFF',
+                      });
+                    }}
+                    className="h-10 w-10 rounded-lg border border-slate-300 cursor-pointer shrink-0 p-0.5 bg-white"
                   />
                   <input
                     type="text"
                     value={wedge.label}
                     maxLength={12}
+                    aria-label="Slice label"
                     onChange={(e) => updateWedge(wedge.id, { label: e.target.value })}
-                    className="w-24 h-9 rounded border border-slate-300 bg-white px-2 text-xs font-bold text-slate-900"
+                    className="flex-1 min-w-[110px] h-10 rounded-lg border border-slate-300 bg-white px-3 text-sm font-bold text-slate-900 focus:outline-none focus:border-indigo-500"
                   />
                   <select
+                    aria-label="Slice action type"
                     value={wedge.type}
                     onChange={(e) => {
                       const nextType = e.target.value as WedgeType;
@@ -721,9 +1128,29 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({
                           : nextType === 'OOPS_HALF'
                           ? 'OOPS! -50%'
                           : 'BANKRUPT';
+                      const defaultColor =
+                        nextType === 'OOPS_HALF'
+                          ? '#4C1D95'
+                          : nextType === 'BANKRUPT'
+                          ? '#1E293B'
+                          : nextType === 'SKIP_TURN'
+                          ? '#CBD5E1'
+                          : wedge.color;
+                      const defaultText =
+                        nextType === 'OOPS_HALF'
+                          ? '#FDE047'
+                          : nextType === 'BANKRUPT'
+                          ? '#FCA5A5'
+                          : nextType === 'SKIP_TURN'
+                          ? '#0F172A'
+                          : getHexLuminance(defaultColor) > 145
+                          ? '#0F172A'
+                          : '#FFFFFF';
                       updateWedge(wedge.id, {
                         type: nextType,
                         label: defaultLabel,
+                        color: defaultColor,
+                        textColor: defaultText,
                         value:
                           nextType === 'POINTS' ||
                           nextType === 'FREE_LETTER' ||
@@ -732,7 +1159,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({
                             : 0,
                       });
                     }}
-                    className="flex-1 h-9 rounded border border-slate-300 bg-white px-1.5 text-xs text-slate-800"
+                    className="w-36 h-10 rounded-lg border border-slate-300 bg-white px-2.5 text-sm text-slate-800 focus:outline-none focus:border-indigo-500"
                   >
                     {WEDGE_TYPE_OPTIONS.map((opt) => (
                       <option key={opt.value} value={opt.value}>
@@ -745,6 +1172,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({
                     wedge.type === 'DOUBLE_POINTS') && (
                     <input
                       type="number"
+                      aria-label="Slice points value"
                       min={0}
                       max={5000}
                       step={50}
@@ -756,7 +1184,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({
                           label: wedge.type === 'POINTS' ? `${val}` : wedge.label,
                         });
                       }}
-                      className="w-16 h-9 rounded border border-slate-300 bg-white px-1.5 text-xs font-mono tabular-nums text-slate-900"
+                      className="w-20 h-10 rounded-lg border border-slate-300 bg-white px-2.5 text-sm font-mono font-bold tabular-nums text-slate-900 focus:outline-none focus:border-indigo-500"
                     />
                   )}
                   <button
@@ -764,16 +1192,16 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({
                     disabled={pack.wedges.length <= 6}
                     onClick={() => removeWedge(wedge.id)}
                     aria-label="Remove wheel slice"
-                    className="p-1.5 text-slate-400 hover:text-rose-600 disabled:opacity-30 cursor-pointer shrink-0"
+                    className="h-10 w-10 rounded-lg border border-slate-200 bg-white text-slate-400 hover:bg-rose-50 hover:text-rose-600 hover:border-rose-200 disabled:opacity-30 flex items-center justify-center cursor-pointer shrink-0"
                   >
-                    <Trash2 className="w-3.5 h-3.5" />
+                    <Trash2 className="w-4 h-4" />
                   </button>
                 </div>
               ))}
             </div>
           </section>
         </div>
-      </div>
+      )}
     </main>
   );
 };

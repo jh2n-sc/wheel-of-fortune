@@ -61,6 +61,7 @@ export const HostConsoleStage = React.forwardRef<HostConsoleStageHandle, HostCon
             callbacksRef.current.onAdjustTeamScore(teamIndex, delta),
           onResetScores: () => callbacksRef.current.onResetScores(),
           onToggleRequireSpin: () => callbacksRef.current.onToggleRequireSpin(),
+          onToggleFreeVowels: () => callbacksRef.current.onToggleFreeVowels?.(),
           onToggleSound: () => callbacksRef.current.onToggleSound(),
           onToggleSplitScreen: () => callbacksRef.current.onToggleSplitScreen(),
           onOpenTvTab: () => callbacksRef.current.onOpenTvTab(),

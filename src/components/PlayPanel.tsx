@@ -40,6 +40,7 @@ interface PlayPanelProps {
   pack: GamePack;
   onLoadPack: (pack: GamePack) => void;
   onGoToCreate: () => void;
+  onGoToTutorial?: () => void;
   soundEnabled: boolean;
   onToggleSound: () => void;
   initialPresenterMode?: 'single' | 'tv' | 'host';
@@ -63,6 +64,7 @@ export const PlayPanel: React.FC<PlayPanelProps> = ({
   pack,
   onLoadPack,
   onGoToCreate,
+  onGoToTutorial,
   soundEnabled,
   onToggleSound,
   initialPresenterMode = 'single',
@@ -110,6 +112,11 @@ export const PlayPanel: React.FC<PlayPanelProps> = ({
   );
   const [liveTheme, setLiveTheme] = useState<StageThemeId>(pack.theme);
   const [requireSpin, setRequireSpin] = useState<boolean>(true);
+  const [liveFreeVowels, setLiveFreeVowels] = useState<boolean>(pack.freeVowels);
+  const [liveVowelCost, setLiveVowelCost] = useState<number>(
+    !pack.freeVowels && pack.vowelCost <= 0 ? 150 : pack.vowelCost
+  );
+  const effectiveVowelCost = liveFreeVowels ? 0 : liveVowelCost > 0 ? liveVowelCost : 150;
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [isHostMenuOpen, setIsHostMenuOpen] = useState(false);
   const [stageViewMode, setStageViewMode] = useState<StageViewMode>('WHEEL_ACTIVE');
@@ -218,6 +225,8 @@ export const PlayPanel: React.FC<PlayPanelProps> = ({
       solvedByTeamName,
       showClue,
       requireSpin,
+      freeVowels: liveFreeVowels,
+      vowelCost: effectiveVowelCost,
       stageViewMode,
       isSpinning: showStep === 'SPINNING',
       soundEnabled,
@@ -246,6 +255,8 @@ export const PlayPanel: React.FC<PlayPanelProps> = ({
     setSolvedByTeamName(undefined);
     setRoundRevealOnly(false);
     setLiveTheme(pack.theme);
+    setLiveFreeVowels(pack.freeVowels);
+    setLiveVowelCost(!pack.freeVowels && pack.vowelCost <= 0 ? 150 : pack.vowelCost);
     setTeacherPrompt(
       `${pack.teams[0]?.name ?? 'Team 1'} is up first! Press Space or click Spin Wheel.`
     );
@@ -668,29 +679,30 @@ export const PlayPanel: React.FC<PlayPanelProps> = ({
         return;
       }
 
-      // Deduct vowel cost if classic vowel pricing is enabled and not Free Letter
+      // Deduct vowel cost if paid vowel pricing is active and not Free Letter
       let vowelDeduction = 0;
-      if (isVowel && !pack.freeVowels && activeWedge?.type !== 'FREE_LETTER') {
-        if ((activeTeam?.score ?? 0) < pack.vowelCost) {
+      if (isVowel && !liveFreeVowels && activeWedge?.type !== 'FREE_LETTER') {
+        if ((activeTeam?.score ?? 0) < effectiveVowelCost) {
+          soundEngine.playWrongGuess();
           setTeacherPrompt(
-            `${activeTeam?.name} needs ${pack.vowelCost} points to buy a vowel.`
+            `${activeTeam?.name} needs ${effectiveVowelCost} points to buy a vowel!`
           );
           stageRef.current?.showCallout(
             'NEED MORE POINTS!',
-            `Vowels cost ${pack.vowelCost} pts!`,
+            `Vowels cost ${effectiveVowelCost} pts — spin for a consonant first!`,
             '#F97316',
             '#FFFFFF'
           );
           emitEffect({
             kind: 'CALLOUT',
             headline: 'NEED MORE POINTS!',
-            subline: `Vowels cost ${pack.vowelCost} pts!`,
+            subline: `Vowels cost ${effectiveVowelCost} pts — spin for a consonant first!`,
             bgHex: '#F97316',
             textHex: '#FFFFFF',
           });
           return;
         }
-        vowelDeduction = pack.vowelCost;
+        vowelDeduction = effectiveVowelCost;
       }
 
       clearPendingSwing();
@@ -728,13 +740,16 @@ export const PlayPanel: React.FC<PlayPanelProps> = ({
         const nextRevealed = Array.from(new Set([...revealedLetters, letter]));
         setRevealedLetters(nextRevealed);
 
+        // Vowels never earn wheel-spin points; only consonants award wedge value.
         let pointsWon = 0;
-        if (activeWedge?.type === 'DOUBLE_POINTS') {
-          pointsWon = occurrences * activeWedge.value * 2;
-        } else if (activeWedge && activeWedge.value > 0) {
-          pointsWon = occurrences * activeWedge.value;
-        } else if (!isVowel) {
-          pointsWon = occurrences * 100;
+        if (!isVowel) {
+          if (activeWedge?.type === 'DOUBLE_POINTS') {
+            pointsWon = occurrences * activeWedge.value * 2;
+          } else if (activeWedge && activeWedge.value > 0) {
+            pointsWon = occurrences * activeWedge.value;
+          } else {
+            pointsWon = occurrences * 100;
+          }
         }
 
         const netDelta = pointsWon - vowelDeduction;
@@ -748,6 +763,15 @@ export const PlayPanel: React.FC<PlayPanelProps> = ({
           );
         }
 
+        if (vowelDeduction > 0) {
+          stageRef.current?.showScoreBurst(activeTeamIndex, -vowelDeduction);
+          emitEffect({
+            kind: 'SCORE_BURST',
+            teamIndex: activeTeamIndex,
+            delta: -vowelDeduction,
+          });
+        }
+
         const allDone = uniquePuzzleLetters.every((ch) => nextRevealed.includes(ch));
         if (allDone) {
           awardRoundSolved(300);
@@ -757,7 +781,9 @@ export const PlayPanel: React.FC<PlayPanelProps> = ({
         stageRef.current?.celebrateMascot(false);
         const label = occurrences === 1 ? `YES! 1 "${letter}"!` : `YES! ${occurrences} "${letter}"s!`;
         const subline =
-          pointsWon > 0
+          vowelDeduction > 0
+            ? `-${vowelDeduction} pts · ${activeTeam?.name} goes again!`
+            : pointsWon > 0
             ? `+${pointsWon} points for ${activeTeam?.name}!`
             : `Great guess, ${activeTeam?.name}!`;
         stageRef.current?.showCallout(label, subline, '#10B981', '#FFFFFF');
@@ -772,7 +798,9 @@ export const PlayPanel: React.FC<PlayPanelProps> = ({
         });
 
         setTeacherPrompt(
-          `Found ${occurrences} "${letter}"! ${activeTeam?.name} goes again — Spin, guess a vowel, or Solve!`
+          vowelDeduction > 0
+            ? `Bought "${letter}" (-${vowelDeduction} pts) — found ${occurrences}! ${activeTeam?.name} goes again!`
+            : `Found ${occurrences} "${letter}"! ${activeTeam?.name} goes again — Spin, guess a vowel, or Solve!`
         );
         finishResolution();
       } else {
@@ -784,6 +812,12 @@ export const PlayPanel: React.FC<PlayPanelProps> = ({
                 : t
             )
           );
+          stageRef.current?.showScoreBurst(activeTeamIndex, -vowelDeduction);
+          emitEffect({
+            kind: 'SCORE_BURST',
+            teamIndex: activeTeamIndex,
+            delta: -vowelDeduction,
+          });
         }
 
         soundEngine.playWrongGuess();
@@ -806,7 +840,10 @@ export const PlayPanel: React.FC<PlayPanelProps> = ({
         } else {
           const nextIdx = advanceToNextTeam();
           const headline = `NO "${letter}"!`;
-          const subline = `Good try! Now it's ${teams[nextIdx]?.name ?? 'next team'}'s turn!`;
+          const subline =
+            vowelDeduction > 0
+              ? `-${vowelDeduction} pts · Turn passes to ${teams[nextIdx]?.name ?? 'next team'}!`
+              : `Good try! Now it's ${teams[nextIdx]?.name ?? 'next team'}'s turn!`;
           stageRef.current?.showCallout(headline, subline, '#F97316', '#FFFFFF');
           emitEffect({
             kind: 'MISS_LETTER',
@@ -817,7 +854,9 @@ export const PlayPanel: React.FC<PlayPanelProps> = ({
             textHex: '#FFFFFF',
           });
           setTeacherPrompt(
-            `No "${letter}" on the board. Turn passes to ${teams[nextIdx]?.name ?? 'next team'}.`
+            vowelDeduction > 0
+              ? `No "${letter}" (-${vowelDeduction} pts). Turn passes to ${teams[nextIdx]?.name ?? 'next team'}.`
+              : `No "${letter}" on the board. Turn passes to ${teams[nextIdx]?.name ?? 'next team'}.`
           );
           finishResolution();
         }
@@ -832,9 +871,9 @@ export const PlayPanel: React.FC<PlayPanelProps> = ({
       awardRoundSolved,
       clearPendingSwing,
       currentPuzzle,
+      effectiveVowelCost,
       isInputLocked,
-      pack.freeVowels,
-      pack.vowelCost,
+      liveFreeVowels,
       prefersReducedMotion,
       requireSpin,
       revealedLetters,
@@ -846,6 +885,22 @@ export const PlayPanel: React.FC<PlayPanelProps> = ({
       usedLetters,
     ]
   );
+
+  const handleToggleFreeVowels = useCallback(() => {
+    setLiveFreeVowels((prevFree) => {
+      const nextFree = !prevFree;
+      const nextCost = liveVowelCost > 0 ? liveVowelCost : 150;
+      if (!nextFree && liveVowelCost <= 0) {
+        setLiveVowelCost(150);
+      }
+      setTeacherPrompt(
+        nextFree
+          ? 'Vowels are now FREE for this game!'
+          : `Vowels now cost ${nextCost} points!`
+      );
+      return nextFree;
+    });
+  }, [liveVowelCost]);
 
   const handleStageViewModeChange = useCallback(
     (mode: StageViewMode) => {
@@ -1185,6 +1240,8 @@ export const PlayPanel: React.FC<PlayPanelProps> = ({
     setSolvedByTeamName(snapshot.solvedByTeamName);
     setShowClue(snapshot.showClue);
     setRequireSpin(snapshot.requireSpin);
+    setLiveFreeVowels(snapshot.freeVowels);
+    setLiveVowelCost(snapshot.vowelCost);
     setTeacherPrompt(snapshot.teacherPrompt);
     setRemoteSoundEnabled(snapshot.soundEnabled);
     setStageViewMode(snapshot.stageViewMode);
@@ -1317,6 +1374,8 @@ export const PlayPanel: React.FC<PlayPanelProps> = ({
     solvedByTeamName,
     showClue,
     requireSpin,
+    liveFreeVowels,
+    liveVowelCost,
     stageViewMode,
     soundEnabled,
     teacherPrompt,
@@ -1427,6 +1486,8 @@ export const PlayPanel: React.FC<PlayPanelProps> = ({
       teams,
       activeTeamIndex,
       requireSpin,
+      freeVowels: liveFreeVowels,
+      vowelCost: effectiveVowelCost,
       soundEnabled,
       isFullscreen,
       isDraggingJson,
@@ -1454,8 +1515,8 @@ export const PlayPanel: React.FC<PlayPanelProps> = ({
       roundRevealOnly,
       solvedByTeamName,
       usedLetters: Array.from(usedLetters),
-      freeVowels: pack.freeVowels,
-      vowelCost: pack.vowelCost,
+      freeVowels: liveFreeVowels,
+      vowelCost: effectiveVowelCost,
       requireSpin,
       canPickConsonant:
         !isInputLocked &&
@@ -1464,9 +1525,9 @@ export const PlayPanel: React.FC<PlayPanelProps> = ({
       canPickVowel:
         !isInputLocked &&
         showStep !== 'ROUND_SOLVED' &&
-        (pack.freeVowels ||
+        (liveFreeVowels ||
           activeWedge?.type === 'FREE_LETTER' ||
-          (activeTeam?.score ?? 0) >= pack.vowelCost),
+          (activeTeam?.score ?? 0) >= effectiveVowelCost),
       canToggleStageView: !isInputLocked && showStep !== 'ROUND_SOLVED',
       hostMenu: hostMenuState,
     };
@@ -1475,17 +1536,17 @@ export const PlayPanel: React.FC<PlayPanelProps> = ({
     activeTeamIndex,
     activeWedge?.type,
     currentPuzzle,
+    effectiveVowelCost,
     isDraggingJson,
     isFullscreen,
     isHostMenuOpen,
     isInputLocked,
     isLetterResolving,
+    liveFreeVowels,
     liveTheme,
     loadNotice,
-    pack.freeVowels,
     pack.puzzles.length,
     pack.title,
-    pack.vowelCost,
     pack.wedges,
     presenterMode,
     requireSpin,
@@ -1537,12 +1598,12 @@ export const PlayPanel: React.FC<PlayPanelProps> = ({
       canPickVowel:
         !isInputLocked &&
         showStep !== 'ROUND_SOLVED' &&
-        (pack.freeVowels ||
+        (liveFreeVowels ||
           activeWedge?.type === 'FREE_LETTER' ||
-          (activeTeam?.score ?? 0) >= pack.vowelCost),
+          (activeTeam?.score ?? 0) >= effectiveVowelCost),
       canToggleStageView: !isInputLocked && showStep !== 'ROUND_SOLVED',
-      freeVowels: pack.freeVowels,
-      vowelCost: pack.vowelCost,
+      freeVowels: liveFreeVowels,
+      vowelCost: effectiveVowelCost,
       remainingHintCount: unrevealedPuzzleLetters.length,
       isLettersView: stageViewMode === 'LETTERS_ACTIVE',
       teams,
@@ -1559,15 +1620,15 @@ export const PlayPanel: React.FC<PlayPanelProps> = ({
       activeTeamIndex,
       activeWedge,
       currentPuzzle,
+      effectiveVowelCost,
       isDraggingJson,
       isInputLocked,
       isLetterResolving,
+      liveFreeVowels,
       liveTheme,
       loadNotice,
-      pack.freeVowels,
       pack.puzzles.length,
       pack.title,
-      pack.vowelCost,
       presenterMode,
       requireSpin,
       revealedLetters,
@@ -1610,10 +1671,12 @@ export const PlayPanel: React.FC<PlayPanelProps> = ({
       setTeacherPrompt('All team scores reset to 0.');
     },
     onToggleRequireSpin: () => setRequireSpin((required) => !required),
+    onToggleFreeVowels: handleToggleFreeVowels,
     onToggleSound: onToggleSound,
     onToggleFullscreen: toggleFullscreen,
     onOpenJsonPicker: () => jsonInputRef.current?.click(),
     onBackToCreate: onGoToCreate,
+    onOpenTutorial: onGoToTutorial,
     onToggleSplitScreen: handleToggleSplitScreen,
     onOpenTvTab: handleOpenTvTab,
     onCopyTvUrl: handleCopyTvUrl,
@@ -1638,6 +1701,7 @@ export const PlayPanel: React.FC<PlayPanelProps> = ({
       setTeacherPrompt('All team scores reset to 0.');
     },
     onToggleRequireSpin: () => setRequireSpin((required) => !required),
+    onToggleFreeVowels: handleToggleFreeVowels,
     onToggleSound: onToggleSound,
     onToggleSplitScreen: handleToggleSplitScreen,
     onOpenTvTab: handleOpenTvTab,

@@ -53,6 +53,7 @@ export interface HostConsoleCallbacks {
   onAdjustTeamScore: (teamIndex: number, delta: number) => void;
   onResetScores: () => void;
   onToggleRequireSpin: () => void;
+  onToggleFreeVowels?: () => void;
   onToggleSound: () => void;
   onToggleSplitScreen: () => void;
   onOpenTvTab: () => void;
@@ -100,7 +101,7 @@ interface PillOptions {
   onClick?: () => void;
 }
 
-type LetterTileStatus = 'hit' | 'miss' | 'vowel' | 'consonant';
+type LetterTileStatus = 'hit' | 'miss' | 'vowel' | 'consonant' | 'disabled';
 
 const FONT_DISPLAY = 'Fredoka, system-ui, sans-serif';
 const FONT_BODY = '"Plus Jakarta Sans", system-ui, sans-serif';
@@ -539,21 +540,31 @@ export class HostConsoleScene extends Phaser.Scene {
   private buildWideSettings(root: Phaser.GameObjects.Container) {
     const s = this.state;
     this.addCard(root, 778, 552, 486, 152, 0x0f172a, 0x334155, 14);
-    this.addButton(root, 897, 602, 238, 36, `Require Spin: ${s.requireSpin ? 'ON' : 'OFF'}`, {
+    const vowelBtnLabel = s.freeVowels ? 'Vowels: FREE' : `Vowels: -${s.vowelCost}`;
+    this.addButton(root, 856, 602, 156, 36, `Spin: ${s.requireSpin ? 'ON' : 'OFF'}`, {
       onClick: () => this.callbacks.onToggleRequireSpin(),
       fill: s.requireSpin ? 0x453512 : 0x1e293b,
       border: s.requireSpin ? 0xfacc15 : 0x475569,
       textColor: s.requireSpin ? '#FDE68A' : '#E2E8F0',
-      fontSize: 12,
+      fontSize: 11,
       active: s.requireSpin,
       radius: 9,
     });
-    this.addButton(root, 1145, 602, 238, 36, `TV Sound: ${s.soundEnabled ? 'ON' : 'OFF'}`, {
+    this.addButton(root, 1021, 602, 156, 36, vowelBtnLabel, {
+      onClick: () => this.callbacks.onToggleFreeVowels?.(),
+      fill: s.freeVowels ? 0x065f46 : 0x453512,
+      border: s.freeVowels ? 0x34d399 : 0xfacc15,
+      textColor: s.freeVowels ? '#6EE7B7' : '#FDE68A',
+      fontSize: 11,
+      active: !s.freeVowels,
+      radius: 9,
+    });
+    this.addButton(root, 1186, 602, 156, 36, `TV Sound: ${s.soundEnabled ? 'ON' : 'OFF'}`, {
       onClick: () => this.callbacks.onToggleSound(),
       fill: s.soundEnabled ? 0x453512 : 0x1e293b,
       border: s.soundEnabled ? 0xfacc15 : 0x475569,
       textColor: s.soundEnabled ? '#FDE68A' : '#E2E8F0',
-      fontSize: 12,
+      fontSize: 11,
       active: s.soundEnabled,
       radius: 9,
     });
@@ -747,39 +758,49 @@ export class HostConsoleScene extends Phaser.Scene {
       this.addThemeChip(root, 79 + index * 154, 727, 146, 30, themeId, true);
     });
 
-    // Settings & pack row (y: 752..798 -> center 774)
-    this.addButton(root, 79, 774, 146, 36, `Spin: ${s.requireSpin ? 'ON' : 'OFF'}`, {
+    // Settings & pack row (y: 752..798 -> center 774, 5 buttons x 116px + 4 x 7px = 608px)
+    const compactVowelLabel = s.freeVowels ? 'Vowels: FREE' : `Vowels: -${s.vowelCost}`;
+    this.addButton(root, 64, 774, 116, 36, `Spin: ${s.requireSpin ? 'ON' : 'OFF'}`, {
       onClick: () => this.callbacks.onToggleRequireSpin(),
       fill: s.requireSpin ? 0x453512 : 0x1e293b,
       border: s.requireSpin ? 0xfacc15 : 0x475569,
       textColor: s.requireSpin ? '#FDE68A' : '#E2E8F0',
-      fontSize: 11,
+      fontSize: 10,
       active: s.requireSpin,
       radius: 9,
     });
-    this.addButton(root, 233, 774, 146, 36, `Sound: ${s.soundEnabled ? 'ON' : 'OFF'}`, {
+    this.addButton(root, 187, 774, 116, 36, compactVowelLabel, {
+      onClick: () => this.callbacks.onToggleFreeVowels?.(),
+      fill: s.freeVowels ? 0x065f46 : 0x453512,
+      border: s.freeVowels ? 0x34d399 : 0xfacc15,
+      textColor: s.freeVowels ? '#6EE7B7' : '#FDE68A',
+      fontSize: 10,
+      active: !s.freeVowels,
+      radius: 9,
+    });
+    this.addButton(root, 310, 774, 116, 36, `Sound: ${s.soundEnabled ? 'ON' : 'OFF'}`, {
       onClick: () => this.callbacks.onToggleSound(),
       fill: s.soundEnabled ? 0x453512 : 0x1e293b,
       border: s.soundEnabled ? 0xfacc15 : 0x475569,
       textColor: s.soundEnabled ? '#FDE68A' : '#E2E8F0',
-      fontSize: 11,
+      fontSize: 10,
       active: s.soundEnabled,
       radius: 9,
     });
-    this.addButton(root, 387, 774, 146, 36, 'Load .json', {
+    this.addButton(root, 433, 774, 116, 36, 'Load .json', {
       onClick: () => this.callbacks.onOpenJsonPicker(),
       fill: 0x4f46e5,
       border: 0xa5b4fc,
       textColor: '#FFFFFF',
-      fontSize: 11,
+      fontSize: 10,
       radius: 9,
     });
-    this.addButton(root, 541, 774, 146, 36, '← Create', {
+    this.addButton(root, 556, 774, 116, 36, '← Create', {
       onClick: () => this.callbacks.onBackToCreate(),
       fill: 0x334155,
       border: 0x64748b,
       textColor: '#F1F5F9',
-      fontSize: 11,
+      fontSize: 10,
       radius: 9,
     });
     const hint = this.addTextTo(
@@ -1044,8 +1065,8 @@ export class HostConsoleScene extends Phaser.Scene {
     }
 
     if (!info.interactive) {
-      if (info.status === 'vowel' || info.status === 'consonant') {
-        tile.setAlpha(0.42);
+      if (info.status === 'disabled') {
+        tile.setAlpha(0.58);
       }
       parent.add(tile);
       return;
@@ -1542,10 +1563,12 @@ export class HostConsoleScene extends Phaser.Scene {
       return { status: 'miss', interactive: false };
     }
     const isVowel = VOWELS.has(letter);
-    const status: LetterTileStatus = isVowel ? 'vowel' : 'consonant';
     const locked =
       s.roundSolved || s.isInputLocked || (isVowel ? !s.canPickVowel : !s.canPickConsonant);
-    return { status, interactive: !locked };
+    if (locked) {
+      return { status: 'disabled', interactive: false };
+    }
+    return { status: isVowel ? 'vowel' : 'consonant', interactive: true };
   }
 
   private tilePalette(status: LetterTileStatus): {
@@ -1562,8 +1585,9 @@ export class HostConsoleScene extends Phaser.Scene {
         return { fill: 0xfacc15, border: 0xffffff, textColor: '#0F172A' };
       case 'consonant':
         return { fill: 0xf8fafc, border: 0x38bdf8, textColor: '#0F172A' };
+      case 'disabled':
       default:
-        return { fill: 0x1e293b, border: 0x475569, textColor: '#64748B' };
+        return { fill: 0x334155, border: 0x475569, textColor: '#94A3B8' };
     }
   }
 

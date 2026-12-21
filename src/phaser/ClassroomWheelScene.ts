@@ -108,6 +108,14 @@ function hexToNum(hex: string): number {
   return Number.isNaN(parsed) ? 0x3b82f6 : parsed;
 }
 
+function hexLuminance(hex: string): number {
+  const num = hexToNum(hex);
+  const r = (num >> 16) & 0xff;
+  const g = (num >> 8) & 0xff;
+  const b = num & 0xff;
+  return 0.299 * r + 0.587 * g + 0.114 * b;
+}
+
 function wrapPhraseForKidsBoard(phrase: string): string[] {
   const words = phrase.toUpperCase().trim().split(/\s+/).filter(Boolean);
   if (words.length === 0) return ['HELLO'];
@@ -155,6 +163,7 @@ export class ClassroomWheelScene extends Phaser.Scene {
   private wheelRotor?: Phaser.GameObjects.Container;
   private wheelBulbs: Phaser.GameObjects.Arc[] = [];
   private bulbToggle = false;
+  private bulbStep = 0;
   private pointerContainer?: Phaser.GameObjects.Container;
   private hubButton?: Phaser.GameObjects.Container;
   private hubPulseTween?: Phaser.Tweens.Tween;
@@ -228,17 +237,28 @@ export class ClassroomWheelScene extends Phaser.Scene {
     this.bannerContainer = this.add.container(STAGE_CX, STAGE_CY).setDepth(28).setAlpha(0);
     this.victoryContainer = this.add.container(STAGE_CX, 380).setDepth(36).setAlpha(0);
 
-    // Chasing carnival/TV marquee bulbs timer
+    // Chasing carnival/TV marquee bulbs timer (warm gold chase idle, rainbow party wave while spinning!)
+    const rainbowPalette = [0xfef08a, 0x38bdf8, 0xf472b6, 0x4ade80, 0xfacc15, 0xc084fc];
     this.time.addEvent({
-      delay: 420,
+      delay: 160,
       loop: true,
       callback: () => {
-        this.bulbToggle = !this.bulbToggle;
-        this.wheelBulbs.forEach((bulb, idx) => {
-          const isLit = (idx % 2 === 0) === this.bulbToggle;
-          bulb.setFillStyle(isLit ? 0xfef08a : 0xf59e0b, isLit ? 1 : 0.65);
-          bulb.setScale(isLit ? 1.18 : 0.88);
-        });
+        this.bulbStep = (this.bulbStep + 1) % 60;
+        if (this.isSpinning) {
+          this.wheelBulbs.forEach((bulb, idx) => {
+            const waveIdx = (idx + this.bulbStep) % rainbowPalette.length;
+            const isCrest = (idx + this.bulbStep) % 3 === 0;
+            bulb.setFillStyle(rainbowPalette[waveIdx], isCrest ? 1 : 0.78);
+            bulb.setScale(isCrest ? 1.28 : 0.92);
+          });
+        } else if (this.bulbStep % 3 === 0) {
+          this.bulbToggle = !this.bulbToggle;
+          this.wheelBulbs.forEach((bulb, idx) => {
+            const isLit = (idx % 2 === 0) === this.bulbToggle;
+            bulb.setFillStyle(isLit ? 0xfef08a : 0xf59e0b, isLit ? 1 : 0.65);
+            bulb.setScale(isLit ? 1.18 : 0.88);
+          });
+        }
       },
     });
 
@@ -261,12 +281,18 @@ export class ClassroomWheelScene extends Phaser.Scene {
     this.callbacks.onReady?.();
   }
 
-  public update(_time: number, delta: number) {
+  public update(time: number, delta: number) {
     const dt = Math.min(34, delta) / 16.667;
 
-    // Slowly rotating golden sunburst aura behind the hero wheel
+    // Rotating golden sunburst aura behind the hero wheel (energizes while spinning!)
     if (this.wheelSpotlight && this.wheelSpotlight.visible) {
-      this.wheelSpotlight.angle += 0.14 * dt;
+      this.wheelSpotlight.angle += (this.isSpinning ? 1.15 : 0.16) * dt;
+      if (this.isSpinning && !this.prefersReducedMotion()) {
+        const pulse = 1 + Math.sin(time * 0.012) * 0.045;
+        this.wheelSpotlight.setScale(pulse);
+      } else if (Math.abs(this.wheelSpotlight.scaleX - 1) > 0.005) {
+        this.wheelSpotlight.setScale(1);
+      }
     }
 
     if (!this.isSpinning || !this.wheelRotor || this.currentWedges.length === 0) {
@@ -287,7 +313,10 @@ export class ClassroomWheelScene extends Phaser.Scene {
       this.lastPegIndex = pegIndex;
       soundEngine.playPegTick(Math.min(1, this.wheelVelocity / 20));
       if (this.pointerContainer) {
-        this.pointerContainer.angle = -Math.min(30, 12 + this.wheelVelocity * 0.9);
+        this.pointerContainer.angle = -Math.min(32, 13 + this.wheelVelocity * 0.95);
+      }
+      if (!this.prefersReducedMotion() && pegIndex % 2 === 0 && this.wheelVelocity > 2.2) {
+        this.burstStarsAt(WHEEL_REST_X, WHEEL_REST_Y - 190, 3);
       }
     } else if (this.pointerContainer) {
       this.pointerContainer.angle *= 0.78;
@@ -310,7 +339,47 @@ export class ClassroomWheelScene extends Phaser.Scene {
       const landedIndex = Math.floor(finalNorm / sliceDeg) % this.currentWedges.length;
       const landed = this.currentWedges[landedIndex];
 
-      this.burstStarsAt(WHEEL_REST_X, WHEEL_REST_Y - 194, 18);
+      const isHazard =
+        landed.type === 'OOPS_HALF' ||
+        landed.type === 'BANKRUPT' ||
+        landed.type === 'SKIP_TURN';
+
+      if (isHazard) {
+        if (this.wheelRoot && !this.prefersReducedMotion()) {
+          this.tweens.add({
+            targets: this.wheelRoot,
+            x: WHEEL_REST_X + 10,
+            duration: 60,
+            yoyo: true,
+            repeat: 2,
+            ease: 'Sine.easeInOut',
+            onComplete: () => {
+              if (this.wheelRoot && this.stageViewMode === 'WHEEL_ACTIVE') {
+                this.wheelRoot.x = WHEEL_REST_X;
+              }
+            },
+          });
+        }
+        this.sympathizeMascot();
+      } else {
+        if (this.wheelRoot && !this.prefersReducedMotion()) {
+          this.tweens.add({
+            targets: this.wheelRoot,
+            scale: 1.055,
+            duration: 140,
+            yoyo: true,
+            ease: 'Back.easeOut',
+            onComplete: () => {
+              if (this.wheelRoot && this.stageViewMode === 'WHEEL_ACTIVE') {
+                this.wheelRoot.setScale(1);
+              }
+            },
+          });
+        }
+        this.burstStarsAt(WHEEL_REST_X, WHEEL_REST_Y - 194, 30);
+        this.celebrateMascot(false);
+      }
+
       this.callbacks.onSpinComplete(landed);
       this.syncStageCues();
     }
@@ -354,15 +423,25 @@ export class ClassroomWheelScene extends Phaser.Scene {
     const normalized = ((-this.wheelRotationDeg % 360) + 360) % 360;
     this.lastPegIndex = Math.floor(normalized / sliceDeg);
 
-    // Quick playful bounce on wheel hub
+    // Quick playful anticipation bounce on wheel hub & wheel rim + star spark burst
     if (this.hubButton) {
       this.tweens.add({
         targets: this.hubButton,
-        scale: 0.88,
-        duration: 90,
+        scale: 0.85,
+        duration: 95,
         yoyo: true,
         ease: 'Back.easeOut',
       });
+    }
+    if (this.wheelRoot && !this.prefersReducedMotion()) {
+      this.tweens.add({
+        targets: this.wheelRoot,
+        scale: 1.045,
+        duration: 120,
+        yoyo: true,
+        ease: 'Back.easeOut',
+      });
+      this.burstStarsAt(WHEEL_REST_X, WHEEL_REST_Y, 14);
     }
     this.syncStageCues();
   }
@@ -747,67 +826,91 @@ export class ClassroomWheelScene extends Phaser.Scene {
     if (!this.mascotContainer) return;
     this.tweens.add({
       targets: this.mascotContainer,
-      y: big ? 60 : 72,
-      scale: big ? 1.18 : 1.1,
-      angle: big ? 10 : 6,
-      duration: 180,
+      y: big ? 54 : 68,
+      scaleX: big ? 1.2 : 1.12,
+      scaleY: big ? 1.2 : 1.12,
+      angle: big ? 12 : 8,
+      duration: 165,
       yoyo: true,
-      repeat: big ? 2 : 1,
-      ease: 'Quad.easeOut',
+      repeat: big ? 3 : 1,
+      ease: 'Back.easeOut',
       onComplete: () => {
         if (this.mascotContainer) {
-          this.mascotContainer.setAngle(0).setScale(1);
+          this.mascotContainer.setPosition(1192, 84).setAngle(0).setScale(1);
         }
       },
     });
-    this.burstStarsAt(1192, 84, big ? 22 : 10);
+    this.burstStarsAt(1192, 84, big ? 28 : 12);
   }
 
   public sympathizeMascot() {
     if (!this.mascotContainer) return;
     this.tweens.add({
       targets: this.mascotContainer,
-      angle: -10,
+      angle: -12,
+      scaleX: 1.06,
+      scaleY: 0.93,
       duration: 140,
       yoyo: true,
       repeat: 1,
       ease: 'Sine.easeInOut',
+      onComplete: () => {
+        if (this.mascotContainer) {
+          this.mascotContainer.setAngle(0).setScale(1);
+        }
+      },
     });
   }
 
   public launchVictoryConfetti() {
     if (!this.isSceneReady) return;
-    const colors = [0xef4444, 0xf59e0b, 0x10b981, 0x3b82f6, 0xec4899, 0xfef08a];
+    const colors = [0xef4444, 0xf59e0b, 0x10b981, 0x3b82f6, 0xec4899, 0xfef08a, 0xa855f7];
 
     const leftCannon = this.add.particles(90, 690, 'particle_confetti', {
-      speed: { min: 420, max: 760 },
+      speed: { min: 440, max: 790 },
       angle: { min: -78, max: -28 },
       gravityY: 420,
-      lifespan: 2400,
-      scale: { start: 0.7, end: 0.3 },
+      lifespan: 2600,
+      scale: { start: 0.78, end: 0.3 },
       rotate: { min: 0, max: 360 },
       tint: colors,
       emitting: false,
     });
     leftCannon.setDepth(40);
-    leftCannon.explode(65);
+    leftCannon.explode(70);
 
     const rightCannon = this.add.particles(1190, 690, 'particle_confetti', {
-      speed: { min: 420, max: 760 },
+      speed: { min: 440, max: 790 },
       angle: { min: -152, max: -102 },
       gravityY: 420,
-      lifespan: 2400,
-      scale: { start: 0.7, end: 0.3 },
+      lifespan: 2600,
+      scale: { start: 0.78, end: 0.3 },
       rotate: { min: 0, max: 360 },
       tint: colors,
       emitting: false,
     });
     rightCannon.setDepth(40);
-    rightCannon.explode(65);
+    rightCannon.explode(70);
 
-    this.time.delayedCall(2800, () => {
+    const topShower = this.add.particles(STAGE_CX, 60, 'particle_confetti', {
+      speed: { min: 140, max: 380 },
+      angle: { min: 35, max: 145 },
+      gravityY: 280,
+      lifespan: 2600,
+      scale: { start: 0.72, end: 0.28 },
+      rotate: { min: 0, max: 360 },
+      tint: colors,
+      emitting: false,
+    });
+    topShower.setDepth(40);
+    topShower.explode(55);
+
+    this.burstStarsAt(STAGE_CX, 280, 34);
+
+    this.time.delayedCall(2900, () => {
       leftCannon.destroy();
       rightCannon.destroy();
+      topShower.destroy();
     });
 
     this.celebrateMascot(true);
@@ -838,20 +941,32 @@ export class ClassroomWheelScene extends Phaser.Scene {
     const { x: popX, y: popY } = this.getPodiumWorldPos(teamIndex);
     const floatTxt = this.addText(popX, popY, delta > 0 ? `+${delta}!` : `${delta}!`, {
       fontFamily: 'Fredoka, system-ui, sans-serif',
-      fontSize: '30px',
+      fontSize: '32px',
       fontStyle: 'bold',
       color: delta > 0 ? '#4ADE80' : '#FB7185',
       stroke: '#0F172A',
-      strokeThickness: 5,
+      strokeThickness: 6,
     })
       .setOrigin(0.5)
+      .setScale(0.4)
       .setDepth(32);
+
+    if (delta > 0 && !this.prefersReducedMotion()) {
+      this.burstStarsAt(popX, popY, 10);
+    }
 
     this.tweens.add({
       targets: floatTxt,
-      y: popY - 70,
+      scale: 1.15,
+      duration: 180,
+      ease: 'Back.easeOut',
+    });
+
+    this.tweens.add({
+      targets: floatTxt,
+      y: popY - 78,
       alpha: 0,
-      duration: 1150,
+      duration: 1200,
       ease: 'Quad.easeOut',
       onComplete: () => floatTxt.destroy(),
     });
@@ -925,8 +1040,9 @@ export class ClassroomWheelScene extends Phaser.Scene {
       next.revealedLetters,
       next.canPickConsonant ?? true,
       next.canPickVowel ?? true,
-      next.freeVowels ?? true,
-      next.vowelCost ?? 0,
+      next.freeVowels ?? false,
+      next.vowelCost ?? 150,
+      next.roundSolved,
     ]);
     if (letterBoardKey !== this.currentLetterBoardKey || forceRebuild) {
       this.currentLetterBoardKey = letterBoardKey;
@@ -1137,12 +1253,14 @@ export class ClassroomWheelScene extends Phaser.Scene {
 
     this.mascotContainer.add([shadow, goldRing, innerRing, owl]);
 
-    // Note: keep bobbing subtle on scale so circular mask stays aligned
+    // Playful gentle breathing + friendly head sway so our owl mascot feels alive
+    this.mascotContainer.setAngle(-3);
     this.mascotBobTween = this.tweens.add({
       targets: this.mascotContainer,
-      scaleX: 1.04,
-      scaleY: 1.04,
-      duration: 1400,
+      scaleX: 1.045,
+      scaleY: 1.045,
+      angle: 3,
+      duration: 1500,
       yoyo: true,
       repeat: -1,
       ease: 'Sine.easeInOut',
@@ -1332,6 +1450,7 @@ export class ClassroomWheelScene extends Phaser.Scene {
     const radius = 184;
     const count = wedges.length;
     const sliceDeg = 360 / count;
+    const sliceRad = Phaser.Math.DegToRad(sliceDeg);
     const g = this.add.graphics();
 
     for (let i = 0; i < count; i++) {
@@ -1346,12 +1465,24 @@ export class ClassroomWheelScene extends Phaser.Scene {
       g.closePath();
       g.fillPath();
 
-      g.lineStyle(3, 0xffffff, 0.9);
+      // Subtle glossy highlight arc along outer band for vibrant TV game-show depth
+      g.fillStyle(0xffffff, 0.09);
+      g.beginPath();
+      g.arc(0, 0, radius - 4, startRad, endRad, false);
+      g.arc(0, 0, radius - 22, endRad, startRad, true);
+      g.closePath();
+      g.fillPath();
+
+      g.lineStyle(3, 0xffffff, 0.92);
       g.beginPath();
       g.moveTo(0, 0);
       g.lineTo(Math.cos(startRad) * radius, Math.sin(startRad) * radius);
       g.strokePath();
     }
+
+    // Subtle inner studio ring separating hub from labels
+    g.lineStyle(2, 0xffffff, 0.35);
+    g.strokeCircle(0, 0, 58);
 
     // Outer peg dots
     for (let i = 0; i < count; i++) {
@@ -1366,26 +1497,52 @@ export class ClassroomWheelScene extends Phaser.Scene {
 
     this.wheelRotor.add(g);
 
-    // Big bold wedge labels
+    // Crisp, luminance-checked, auto-fitted wedge labels (never unreadable on dark wedges!)
+    const labelRadius = 118;
+    const maxRadialW = 104;
+    const maxArcH = Math.max(18, 2 * labelRadius * Math.sin(sliceRad / 2) * 0.72);
+
     for (let i = 0; i < count; i++) {
       const wedge = wedges[i];
       const midDeg = i * sliceDeg + sliceDeg / 2 - 90;
       const midRad = Phaser.Math.DegToRad(midDeg);
-      const labelRadius = 122;
       const lx = Math.cos(midRad) * labelRadius;
       const ly = Math.sin(midRad) * labelRadius;
 
-      const fontSize = wedge.label.length > 7 ? '16px' : wedge.label.length > 4 ? '20px' : '25px';
+      const bgLum = hexLuminance(wedge.color);
+      let finalTextColor = wedge.textColor || '#FFFFFF';
+      let txtLum = hexLuminance(finalTextColor);
+      if (Math.abs(bgLum - txtLum) < 85) {
+        finalTextColor = bgLum > 145 ? '#0F172A' : '#FFFFFF';
+        txtLum = hexLuminance(finalTextColor);
+      }
+      // Strictly pick opposing dark/light outline by text luminance so light labels
+      // like #F8FAFC or #FDE047 ALWAYS receive a crisp dark outline (fixing OOPS! -50%).
+      const isLightText = txtLum > 145;
+      const strokeColor = isLightText ? '#0F172A' : '#FFFFFF';
+      const strokeThickness = isLightText ? 5 : 3;
+
+      const baseFontSize =
+        wedge.label.length > 8 ? '17px' : wedge.label.length > 5 ? '20px' : '25px';
       const txt = this.addText(lx, ly, wedge.label, {
         fontFamily: 'Fredoka, system-ui, sans-serif',
-        fontSize,
+        fontSize: baseFontSize,
         fontStyle: 'bold',
-        color: wedge.textColor,
-        stroke: wedge.textColor === '#FFFFFF' ? '#0F172A' : '#FFFFFF',
-        strokeThickness: 3,
+        color: finalTextColor,
+        stroke: strokeColor,
+        strokeThickness,
       })
         .setOrigin(0.5)
         .setRotation(midRad);
+
+      const fitScale = Math.min(
+        1,
+        txt.width > 0 ? maxRadialW / txt.width : 1,
+        txt.height > 0 ? maxArcH / txt.height : 1
+      );
+      if (fitScale < 1) {
+        txt.setScale(fitScale);
+      }
 
       this.wheelRotor.add(txt);
     }
@@ -1484,6 +1641,19 @@ export class ClassroomWheelScene extends Phaser.Scene {
         container.add([bg, starDot, text]);
         this.boardContainer!.add(container);
 
+        // Joyful domino wave pop-in whenever a fresh puzzle board builds
+        if (!this.prefersReducedMotion()) {
+          container.setScale(0.25).setAlpha(0);
+          this.tweens.add({
+            targets: container,
+            scale: 1,
+            alpha: 1,
+            duration: 300,
+            delay: Math.min(420, rowIdx * 85 + col * 22),
+            ease: 'Back.easeOut',
+          });
+        }
+
         this.tiles.push({
           char: ch,
           container,
@@ -1580,14 +1750,14 @@ export class ClassroomWheelScene extends Phaser.Scene {
     }).setOrigin(0, 0.5);
     this.letterBoardContainer.add(titleText);
 
-    const freeVowels = state.freeVowels ?? true;
-    const vowelCost = state.vowelCost ?? 0;
+    const freeVowels = state.freeVowels ?? false;
+    const vowelCost = state.vowelCost ?? 150;
     const badgeLabel = freeVowels ? 'VOWELS FREE' : `VOWELS: ${vowelCost} PTS`;
-    const badgeW = Math.max(190, badgeLabel.length * 11 + 44);
+    const badgeW = Math.max(198, badgeLabel.length * 11 + 44);
     const badgeBg = this.add.graphics();
     badgeBg.fillStyle(0x0f172a, 0.3);
     badgeBg.fillRoundedRect(-badgeW / 2 + 3, -114, badgeW, 36, 18);
-    badgeBg.fillStyle(0xfacc15, 1);
+    badgeBg.fillStyle(freeVowels ? 0x10b981 : 0xfacc15, 1);
     badgeBg.fillRoundedRect(-badgeW / 2, -118, badgeW, 36, 18);
     badgeBg.lineStyle(3, 0xffffff, 1);
     badgeBg.strokeRoundedRect(-badgeW / 2, -118, badgeW, 36, 18);
@@ -1595,7 +1765,7 @@ export class ClassroomWheelScene extends Phaser.Scene {
       fontFamily: 'Fredoka, system-ui, sans-serif',
       fontSize: '17px',
       fontStyle: 'bold',
-      color: '#0F172A',
+      color: freeVowels ? '#FFFFFF' : '#0F172A',
     }).setOrigin(0.5);
     this.letterBoardContainer.add([badgeBg, badgeText]);
 
@@ -1667,7 +1837,7 @@ export class ClassroomWheelScene extends Phaser.Scene {
         const isVowel = VOWELS.has(letter);
         const isUsed = usedSet.has(letter);
         const isHit = revealedSet.has(letter);
-        const locked = isVowel ? !canPickVowel : !canPickConsonant;
+        const locked = state.roundSolved || (isVowel ? !canPickVowel : !canPickConsonant);
         const clickable = !isUsed && !locked;
 
         const container = this.add.container(x, y);
@@ -1687,6 +1857,10 @@ export class ClassroomWheelScene extends Phaser.Scene {
           bg.lineTo(tileW / 2 - 10, -tileH / 2 + 10);
           bg.strokePath();
           textColor = '#64748B';
+        } else if (locked) {
+          // Clean disabled state (muted slate face, non-clickable)
+          this.drawLetterTileFace(bg, tileW, tileH, 0x334155, 0x475569);
+          textColor = '#94A3B8';
         } else if (isVowel) {
           // Available vowel: sunny amber/gold
           this.drawLetterTileFace(bg, tileW, tileH, 0xfacc15, 0xffffff);
@@ -1723,7 +1897,7 @@ export class ClassroomWheelScene extends Phaser.Scene {
             this.tweens.killTweensOf(container);
             this.tweens.add({
               targets: container,
-              scale: 1.08,
+              scale: 1.09,
               duration: 110,
               ease: 'Back.easeOut',
             });
@@ -1738,7 +1912,7 @@ export class ClassroomWheelScene extends Phaser.Scene {
             this.tweens.killTweensOf(container);
             this.tweens.add({
               targets: container,
-              scale: 0.94,
+              scale: 0.92,
               duration: 80,
               yoyo: true,
               ease: 'Quad.easeOut',
@@ -1750,7 +1924,7 @@ export class ClassroomWheelScene extends Phaser.Scene {
         }
 
         if (locked && !isUsed) {
-          container.setAlpha(0.45);
+          container.setAlpha(0.56);
         }
 
         this.letterBoardContainer!.add(container);
@@ -2117,20 +2291,32 @@ export class ClassroomWheelScene extends Phaser.Scene {
         const popY = pc.y - 52 * pc.scaleY;
         const floatTxt = this.addText(popX, popY, `+${diff}!`, {
           fontFamily: 'Fredoka, system-ui, sans-serif',
-          fontSize: '30px',
+          fontSize: '32px',
           fontStyle: 'bold',
           color: '#4ADE80',
           stroke: '#0F172A',
-          strokeThickness: 5,
+          strokeThickness: 6,
         })
           .setOrigin(0.5)
+          .setScale(0.4)
           .setDepth(32);
+
+        if (!this.prefersReducedMotion()) {
+          this.burstStarsAt(popX, popY, 10);
+        }
 
         this.tweens.add({
           targets: floatTxt,
-          y: popY - 70,
+          scale: 1.15,
+          duration: 180,
+          ease: 'Back.easeOut',
+        });
+
+        this.tweens.add({
+          targets: floatTxt,
+          y: popY - 78,
           alpha: 0,
-          duration: 1150,
+          duration: 1200,
           ease: 'Quad.easeOut',
           onComplete: () => floatTxt.destroy(),
         });

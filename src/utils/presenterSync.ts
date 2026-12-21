@@ -38,6 +38,8 @@ export interface SyncedGameSnapshot {
   solvedByTeamName?: string;
   showClue: boolean;
   requireSpin: boolean;
+  freeVowels: boolean;
+  vowelCost: number;
   stageViewMode: StageViewMode;
   isSpinning: boolean;
   soundEnabled: boolean;

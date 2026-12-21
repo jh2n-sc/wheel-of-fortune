@@ -31,6 +31,8 @@ export interface HostMenuOverlayState {
   teams: HostMenuTeamItem[];
   activeTeamIndex: number;
   requireSpin: boolean;
+  freeVowels?: boolean;
+  vowelCost?: number;
   soundEnabled: boolean;
   isFullscreen: boolean;
   isDraggingJson: boolean;
@@ -54,10 +56,12 @@ export interface HostMenuOverlayCallbacks {
   onAdjustTeamScore: (teamIndex: number, delta: number) => void;
   onResetScores: () => void;
   onToggleRequireSpin: () => void;
+  onToggleFreeVowels?: () => void;
   onToggleSound: () => void;
   onToggleFullscreen: () => void;
   onOpenJsonPicker: () => void;
   onBackToCreate: () => void;
+  onOpenTutorial?: () => void;
   onIncorrectGuess?: () => void;
   onRevealAnswer?: () => void;
   onToggleSplitScreen?: () => void;
@@ -114,6 +118,8 @@ function closedState(): HostMenuOverlayState {
     teams: [],
     activeTeamIndex: 0,
     requireSpin: true,
+    freeVowels: false,
+    vowelCost: 150,
     soundEnabled: true,
     isFullscreen: false,
     isDraggingJson: false,
@@ -693,17 +699,19 @@ export class HostMenuOverlay {
   }
 
   private buildModalContent(container: Phaser.GameObjects.Container) {
+    const panelW = 1040;
+    const panelH = 620;
     const panel = this.scene.add.graphics();
-    panel.fillStyle(0x0f172a, 0.98);
-    panel.fillRoundedRect(-480, -290, 960, 580, 24);
-    panel.lineStyle(3, 0xfacc15, 0.9);
-    panel.strokeRoundedRect(-480, -290, 960, 580, 24);
-    panel.lineStyle(1, 0xffffff, 0.2);
-    panel.strokeRoundedRect(-473, -283, 946, 566, 19);
+    panel.fillStyle(0x0b1222, 0.98);
+    panel.fillRoundedRect(-panelW / 2, -panelH / 2, panelW, panelH, 24);
+    panel.lineStyle(3, 0xfacc15, 0.92);
+    panel.strokeRoundedRect(-panelW / 2, -panelH / 2, panelW, panelH, 24);
+    panel.lineStyle(1, 0xffffff, 0.16);
+    panel.strokeRoundedRect(-panelW / 2 + 7, -panelH / 2 + 7, panelW - 14, panelH - 14, 19);
     container.add(panel);
 
     // This hit-blocker deliberately precedes every modal button.
-    const panelHit = this.scene.add.rectangle(0, 0, 960, 580, 0xffffff, 0.001);
+    const panelHit = this.scene.add.rectangle(0, 0, panelW, panelH, 0xffffff, 0.001);
     panelHit.setInteractive();
     panelHit.on('pointerdown', this.stopInput);
     panelHit.on('pointerup', this.stopInput);
@@ -713,12 +721,12 @@ export class HostMenuOverlay {
 
     this.addTextTo(
       container,
-      -452,
-      -252,
+      -488,
+      -278,
       'TEACHER HOST MENU',
       {
         fontFamily: FONT_DISPLAY,
-        fontSize: '24px',
+        fontSize: '25px',
         fontStyle: 'bold',
         color: '#FFFFFF',
       },
@@ -727,34 +735,36 @@ export class HostMenuOverlay {
     );
     const subtitle = this.addTextTo(
       container,
-      -452,
-      -222,
-      `${this.state.packTitle} • Round ${this.state.roundIndex + 1} / ${this.state.totalRounds}`,
+      -488,
+      -249,
+      `${this.state.packTitle}  •  Round ${this.state.roundIndex + 1} of ${this.state.totalRounds}`,
       {
         fontFamily: FONT_BODY,
         fontSize: '12px',
         fontStyle: 'bold',
-        color: '#CBD5E1',
+        color: '#94A3B8',
       },
       0,
       0.5
     );
-    this.fitTextToBox(subtitle, 700, 20);
+    this.fitTextToBox(subtitle, 740, 20);
 
-    this.addButton(container, 374, -252, 156, 36, '✕ CLOSE (Esc)', {
+    this.addButton(container, 408, -264, 160, 36, '✕ CLOSE (Esc)', {
       onClick: () => this.callbacks.onClose(),
       fill: 0x334155,
       border: 0x94a3b8,
       textColor: '#F8FAFC',
-      fontSize: 11,
+      fontSize: 12,
       radius: 10,
     });
 
     const divider = this.scene.add.graphics();
-    divider.lineStyle(1.5, 0x475569, 0.8);
+    divider.lineStyle(1.5, 0x334155, 0.9);
     divider.beginPath();
-    divider.moveTo(-452, -202);
-    divider.lineTo(452, -202);
+    divider.moveTo(-488, -226);
+    divider.lineTo(488, -226);
+    divider.moveTo(0, -212);
+    divider.lineTo(0, 290);
     divider.strokePath();
     container.add(divider);
 
@@ -762,24 +772,40 @@ export class HostMenuOverlay {
     this.buildRightColumn(container);
   }
 
+  private addSectionCard(
+    container: Phaser.GameObjects.Container,
+    x: number,
+    y: number,
+    w: number,
+    h: number,
+    fill = 0x111c33,
+    border = 0x293548
+  ) {
+    const g = this.scene.add.graphics();
+    g.fillStyle(fill, 0.92);
+    g.fillRoundedRect(x, y, w, h, 14);
+    g.lineStyle(1.5, border, 0.9);
+    g.strokeRoundedRect(x, y, w, h, 14);
+    container.add(g);
+  }
+
   private buildLeftColumn(container: Phaser.GameObjects.Container) {
-    const left = -452;
-    const width = 440;
+    const left = -488;
+    const width = 468;
     const state = this.state;
 
+    // 1. Secret Answer Plaque (y: -212..-76)
     const answerBg = this.scene.add.graphics();
-    answerBg.fillStyle(0x451a03, 0.42);
-    answerBg.fillRoundedRect(left, -190, width, 148, 16);
-    answerBg.lineStyle(2, 0xfacc15, 0.78);
-    answerBg.strokeRoundedRect(left, -190, width, 148, 16);
-    answerBg.lineStyle(1, 0xfde68a, 0.22);
-    answerBg.strokeRoundedRect(left + 5, -185, width - 10, 138, 12);
+    answerBg.fillStyle(0x451a03, 0.48);
+    answerBg.fillRoundedRect(left, -212, width, 136, 14);
+    answerBg.lineStyle(2, 0xfacc15, 0.85);
+    answerBg.strokeRoundedRect(left, -212, width, 136, 14);
     container.add(answerBg);
 
     this.addTextTo(
       container,
-      left + 18,
-      -171,
+      left + 16,
+      -193,
       'HOST ONLY — PUZZLE ANSWER',
       {
         fontFamily: FONT_BODY,
@@ -792,21 +818,22 @@ export class HostMenuOverlay {
     );
 
     const category = (state.currentPuzzle?.category || 'No category').toUpperCase();
-    const categoryW = Math.min(404, Math.max(140, category.length * 7 + 26));
+    const categoryW = Math.min(200, Math.max(100, category.length * 7 + 22));
+    const catRight = left + width - 14;
     const categoryBg = this.scene.add.graphics();
     categoryBg.fillStyle(0x1e293b, 1);
-    categoryBg.fillRoundedRect(left + 18, -158, categoryW, 22, 11);
+    categoryBg.fillRoundedRect(catRight - categoryW, -204, categoryW, 22, 11);
     categoryBg.lineStyle(1, 0x64748b, 0.9);
-    categoryBg.strokeRoundedRect(left + 18, -158, categoryW, 22, 11);
+    categoryBg.strokeRoundedRect(catRight - categoryW, -204, categoryW, 22, 11);
     container.add(categoryBg);
     const categoryText = this.addTextTo(
       container,
-      left + 18 + categoryW / 2,
-      -147,
+      catRight - categoryW / 2,
+      -193,
       category,
       {
         fontFamily: FONT_BODY,
-        fontSize: '11px',
+        fontSize: '10px',
         fontStyle: 'bold',
         color: '#E2E8F0',
         align: 'center',
@@ -814,76 +841,82 @@ export class HostMenuOverlay {
       0.5,
       0.5
     );
-    this.fitTextToBox(categoryText, categoryW - 18, 18);
+    this.fitTextToBox(categoryText, categoryW - 14, 18);
 
     const phrase = this.addTextTo(
       container,
-      left + 18,
-      -132,
+      left + 16,
+      -168,
       state.currentPuzzle?.phrase ?? 'No puzzle loaded.',
       {
         fontFamily: FONT_MONO,
-        fontSize: '18px',
+        fontSize: '20px',
         fontStyle: 'bold',
         color: '#FFFFFF',
         align: 'left',
-        wordWrap: { width: width - 36, useAdvancedWrap: true },
+        wordWrap: { width: width - 32, useAdvancedWrap: true },
       },
       0,
       0
     );
-    this.fitTextToBox(phrase, width - 36, 46);
+    this.fitTextToBox(phrase, width - 32, 46);
 
     const prompt = this.addTextTo(
       container,
-      left + 18,
-      -80,
+      left + 16,
+      -114,
       state.teacherPrompt,
       {
         fontFamily: FONT_BODY,
-        fontSize: '10px',
+        fontSize: '11px',
         color: '#FDE68A',
         align: 'left',
-        wordWrap: { width: width - 36, useAdvancedWrap: true },
+        wordWrap: { width: width - 32, useAdvancedWrap: true },
       },
       0,
       0
     );
-    this.fitTextToBox(prompt, width - 36, 30);
+    this.fitTextToBox(prompt, width - 32, 30);
 
+    // 2. Round Controls Card (y: -64..164)
+    this.addSectionCard(container, left, -64, width, 228);
     this.addTextTo(
       container,
-      left,
-      -24,
+      left + 14,
+      -46,
       'ROUND CONTROLS',
       {
         fontFamily: FONT_BODY,
         fontSize: '11px',
         fontStyle: 'bold',
-        color: '#CBD5E1',
+        color: '#94A3B8',
       },
       0,
       0.5
     );
 
+    const innerLeft = left + 14;
+    const innerW = width - 28; // 440
     const halfW = 214;
-    const leftButtonX = left + halfW / 2;
-    const rightButtonX = left + width - halfW / 2;
-    this.addButton(container, leftButtonX, 4, halfW, 32, '← Prev Round', {
+    const leftButtonX = innerLeft + halfW / 2;
+    const rightButtonX = innerLeft + innerW - halfW / 2;
+
+    this.addButton(container, leftButtonX, -14, halfW, 34, '← Prev Round', {
       onClick: () => this.callbacks.onPreviousRound(),
       disabled: state.roundIndex <= 0,
       fill: 0x334155,
       border: 0x64748b,
-      fontSize: 11,
+      fontSize: 12,
     });
-    this.addButton(container, rightButtonX, 4, halfW, 32, 'Next Round →', {
+    this.addButton(container, rightButtonX, -14, halfW, 34, 'Next Round →', {
       onClick: () => this.callbacks.onNextRound(),
       disabled: state.roundIndex >= state.totalRounds - 1,
       fill: 0x4f46e5,
       border: 0xa5b4fc,
-      fontSize: 11,
+      fontSize: 12,
     });
-    this.addButton(container, leftButtonX, 44, halfW, 36, '✓ Correctly Guessed (+500)', {
+
+    this.addButton(container, leftButtonX, 30, halfW, 38, '✓ Correctly Guessed (+500)', {
       onClick: () => this.callbacks.onAwardSolve(),
       disabled: state.roundSolved,
       fill: 0x10b981,
@@ -892,7 +925,7 @@ export class HostMenuOverlay {
       fontSize: 11,
       fontFamily: FONT_DISPLAY,
     });
-    this.addButton(container, rightButtonX, 44, halfW, 36, '✕ Incorrect Guess (-200)', {
+    this.addButton(container, rightButtonX, 30, halfW, 38, '✕ Incorrect Guess (-200)', {
       onClick: () => this.callbacks.onIncorrectGuess?.(),
       disabled: state.roundSolved || Boolean(state.isSpinning) || state.isInputLocked,
       fill: 0xe11d48,
@@ -901,10 +934,11 @@ export class HostMenuOverlay {
       fontSize: 11,
       fontFamily: FONT_DISPLAY,
     });
+
     this.addButton(
       container,
       leftButtonX,
-      88,
+      76,
       halfW,
       36,
       `Hint Letter (${state.remainingHintCount} left)`,
@@ -917,7 +951,7 @@ export class HostMenuOverlay {
         fontSize: 11,
       }
     );
-    this.addButton(container, rightButtonX, 88, halfW, 36, 'Reveal Answer (No Pts)', {
+    this.addButton(container, rightButtonX, 76, halfW, 36, 'Reveal Answer (No Pts)', {
       onClick: () => this.callbacks.onRevealAnswer?.(),
       disabled: state.roundSolved,
       fill: 0x92400e,
@@ -925,11 +959,12 @@ export class HostMenuOverlay {
       textColor: '#FEF3C7',
       fontSize: 11,
     });
+
     const viewDisabled = state.isInputLocked || state.roundSolved;
     this.addButton(
       container,
       leftButtonX,
-      128,
+      122,
       halfW,
       34,
       state.showClue ? 'Hide Clue' : 'Show Clue',
@@ -938,13 +973,13 @@ export class HostMenuOverlay {
         disabled: viewDisabled,
         fill: 0x334155,
         border: 0x64748b,
-        fontSize: 11,
+        fontSize: 12,
       }
     );
     this.addButton(
       container,
       rightButtonX,
-      128,
+      122,
       halfW,
       34,
       state.isLettersView ? 'Swing to Wheel (Tab)' : 'Swing to Letters (Tab)',
@@ -953,20 +988,22 @@ export class HostMenuOverlay {
         disabled: viewDisabled,
         fill: 0x334155,
         border: 0x64748b,
-        fontSize: 10,
+        fontSize: 11,
       }
     );
 
+    // 3. Live Stage Theme Card (y: 176..290)
+    this.addSectionCard(container, left, 176, width, 114);
     this.addTextTo(
       container,
-      left,
-      169,
+      left + 14,
+      193,
       'LIVE STAGE THEME',
       {
         fontFamily: FONT_BODY,
         fontSize: '11px',
         fontStyle: 'bold',
-        color: '#CBD5E1',
+        color: '#94A3B8',
       },
       0,
       0.5
@@ -980,16 +1017,16 @@ export class HostMenuOverlay {
       this.addButton(
         container,
         col === 0 ? leftButtonX : rightButtonX,
-        row === 0 ? 201 : 245,
+        row === 0 ? 223 : 263,
         halfW,
-        36,
+        34,
         meta.name,
         {
           onClick: () => this.callbacks.onSelectTheme(themeId),
           fill: active ? 0x453512 : 0x1e293b,
           border: active ? 0xfacc15 : 0x475569,
           textColor: active ? '#FDE68A' : '#E2E8F0',
-          fontSize: 11,
+          fontSize: 12,
           swatchColor: meta.accentHex,
           labelOffsetX: 8,
           active,
@@ -1000,26 +1037,30 @@ export class HostMenuOverlay {
   }
 
   private buildRightColumn(container: Phaser.GameObjects.Container) {
-    const left = 12;
-    const width = 440;
+    const left = 20;
+    const width = 468;
     const center = left + width / 2;
+    const innerLeft = left + 14;
+    const innerW = width - 28; // 440
     const state = this.state;
 
+    // 1. Teams & Live Scores Card (y: -212..6)
+    this.addSectionCard(container, left, -212, width, 218);
     this.addTextTo(
       container,
-      left,
-      -190,
+      innerLeft,
+      -192,
       'TEAMS (CLICK TO SET TURN)',
       {
         fontFamily: FONT_BODY,
         fontSize: '11px',
         fontStyle: 'bold',
-        color: '#CBD5E1',
+        color: '#94A3B8',
       },
       0,
       0.5
     );
-    this.addButton(container, 397, -190, 110, 26, 'Reset Scores', {
+    this.addButton(container, innerLeft + innerW - 56, -192, 112, 26, 'Reset Scores', {
       onClick: () => this.callbacks.onResetScores(),
       fill: 0x334155,
       border: 0x64748b,
@@ -1032,7 +1073,7 @@ export class HostMenuOverlay {
       this.addTextTo(
         container,
         center,
-        -80,
+        -96,
         'No teams loaded.',
         {
           fontFamily: FONT_BODY,
@@ -1047,12 +1088,12 @@ export class HostMenuOverlay {
 
     teams.forEach((team, index) => {
       const active = index === state.activeTeamIndex;
-      const row = this.scene.add.container(center, -146 + index * 40);
+      const row = this.scene.add.container(center, -150 + index * 42);
       const rowBg = this.scene.add.graphics();
       rowBg.fillStyle(active ? 0x1e293b : 0x0f172a, 0.96);
-      rowBg.fillRoundedRect(-220, -17, 440, 34, 9);
+      rowBg.fillRoundedRect(-220, -18, 440, 36, 9);
       rowBg.lineStyle(active ? 2.5 : 1.5, active ? 0xfacc15 : 0x334155, 1);
-      rowBg.strokeRoundedRect(-220, -17, 440, 34, 9);
+      rowBg.strokeRoundedRect(-220, -18, 440, 36, 9);
       row.add(rowBg);
 
       const dot = this.scene.add.circle(-202, 0, 7, hexToNum(team.color), 1);
@@ -1066,7 +1107,7 @@ export class HostMenuOverlay {
         team.name,
         {
           fontFamily: FONT_DISPLAY,
-          fontSize: '13px',
+          fontSize: '14px',
           fontStyle: 'bold',
           color: active ? '#FDE68A' : '#FFFFFF',
         },
@@ -1099,7 +1140,7 @@ export class HostMenuOverlay {
         );
       }
 
-      const selectHit = this.scene.add.rectangle(-96, 0, 248, 34, 0xffffff, 0.001);
+      const selectHit = this.scene.add.rectangle(-96, 0, 248, 36, 0xffffff, 0.001);
       selectHit.setInteractive({ useHandCursor: true });
       selectHit.on('pointerover', ((_pointer, event) => {
         event?.stopPropagation?.();
@@ -1174,24 +1215,26 @@ export class HostMenuOverlay {
       container.add(row);
     });
 
+    // 2. Presenter & Dual-Screen Card (y: 18..96)
+    this.addSectionCard(container, left, 18, width, 78);
     this.addTextTo(
       container,
-      left,
-      14,
+      innerLeft,
+      36,
       'PRESENTER & DUAL-SCREEN',
       {
         fontFamily: FONT_BODY,
         fontSize: '11px',
         fontStyle: 'bold',
-        color: '#CBD5E1',
+        color: '#94A3B8',
       },
       0,
       0.5
     );
     this.addTextTo(
       container,
-      left + width,
-      14,
+      innerLeft + innerW,
+      36,
       state.tvConnected ? '● TV Connected' : '○ Single Screen',
       {
         fontFamily: FONT_BODY,
@@ -1203,131 +1246,146 @@ export class HostMenuOverlay {
       1,
       0.5
     );
+    // 3 evenly spaced buttons across 440px: 141 + 8 + 142 + 8 + 141 = 440
     this.addButton(
       container,
-      left + 76,
-      42,
-      152,
-      32,
-      state.isSplitScreen ? 'Exit Split-Screen' : 'Split-Screen Mode',
+      innerLeft + 70.5,
+      69,
+      141,
+      34,
+      state.isSplitScreen ? 'Exit Split-Screen' : 'Split-Screen',
       {
         onClick: () => this.callbacks.onToggleSplitScreen?.(),
         fill: 0x4f46e5,
         border: 0xa5b4fc,
         textColor: '#FFFFFF',
-        fontSize: 10,
+        fontSize: 11,
         radius: 9,
       }
     );
-    this.addButton(container, left + 152 + 8 + 68, 42, 136, 32, 'Open TV Screen ↗', {
+    this.addButton(container, innerLeft + 149 + 71, 69, 142, 34, 'Open TV Tab ↗', {
       onClick: () => this.callbacks.onOpenTvTab?.(),
       fill: 0x0f766e,
       border: 0x5eead4,
       textColor: '#CCFBF1',
-      fontSize: 10,
+      fontSize: 11,
       radius: 9,
     });
-    this.addButton(container, left + 152 + 8 + 136 + 8 + 68, 42, 136, 32, 'Copy TV Link', {
+    this.addButton(container, innerLeft + 299 + 70.5, 69, 141, 34, 'Copy TV Link', {
       onClick: () => this.callbacks.onCopyTvUrl?.(),
       fill: 0x334155,
       border: 0x64748b,
       textColor: '#F8FAFC',
-      fontSize: 10,
+      fontSize: 11,
       radius: 9,
     });
 
+    // 3. Settings & Audio Card (y: 108..220) — spacious 2x2 grid
+    this.addSectionCard(container, left, 108, width, 112);
     this.addTextTo(
       container,
-      left,
-      78,
+      innerLeft,
+      125,
       'SETTINGS & AUDIO',
       {
         fontFamily: FONT_BODY,
         fontSize: '11px',
         fontStyle: 'bold',
-        color: '#CBD5E1',
+        color: '#94A3B8',
       },
       0,
       0.5
     );
+    this.addTextTo(
+      container,
+      innerLeft + innerW,
+      125,
+      'Space Spin · A-Z Letter · Tab Swap',
+      {
+        fontFamily: FONT_MONO,
+        fontSize: '9px',
+        color: '#64748B',
+        align: 'right',
+      },
+      1,
+      0.5
+    );
+
+    const halfW = 214;
+    const col1X = innerLeft + halfW / 2;
+    const col2X = innerLeft + innerW - halfW / 2;
+    const freeVowels = state.freeVowels ?? false;
+    const vowelCost = state.vowelCost ?? 150;
+
     this.addButton(
       container,
-      left + 72,
-      104,
-      144,
-      32,
+      col1X,
+      155,
+      halfW,
+      34,
       `Require Spin: ${state.requireSpin ? 'ON' : 'OFF'}`,
       {
         onClick: () => this.callbacks.onToggleRequireSpin(),
         fill: state.requireSpin ? 0x453512 : 0x1e293b,
         border: state.requireSpin ? 0xfacc15 : 0x475569,
         textColor: state.requireSpin ? '#FDE68A' : '#E2E8F0',
-        fontSize: 10,
+        fontSize: 11,
         active: state.requireSpin,
         radius: 9,
       }
     );
     this.addButton(
       container,
-      left + 144 + 8 + 70,
-      104,
-      140,
-      32,
-      `Sound: ${state.soundEnabled ? 'ON' : 'OFF'}`,
+      col2X,
+      155,
+      halfW,
+      34,
+      freeVowels ? 'Vowels: FREE' : `Vowels: -${vowelCost} PTS`,
       {
-        onClick: () => this.callbacks.onToggleSound(),
-        fill: 0x334155,
-        border: 0x64748b,
-        fontSize: 10,
+        onClick: () => this.callbacks.onToggleFreeVowels?.(),
+        fill: freeVowels ? 0x065f46 : 0x453512,
+        border: freeVowels ? 0x34d399 : 0xfacc15,
+        textColor: freeVowels ? '#6EE7B7' : '#FDE68A',
+        fontSize: 11,
+        active: !freeVowels,
         radius: 9,
       }
     );
     this.addButton(
       container,
-      left + 144 + 8 + 140 + 8 + 70,
-      104,
-      140,
-      32,
+      col1X,
+      195,
+      halfW,
+      34,
+      `Sound Effects: ${state.soundEnabled ? 'ON' : 'OFF'}`,
+      {
+        onClick: () => this.callbacks.onToggleSound(),
+        fill: 0x334155,
+        border: 0x64748b,
+        fontSize: 11,
+        radius: 9,
+      }
+    );
+    this.addButton(
+      container,
+      col2X,
+      195,
+      halfW,
+      34,
       state.isFullscreen ? 'Exit Fullscreen' : 'Fullscreen TV',
       {
         onClick: () => this.callbacks.onToggleFullscreen(),
         fill: 0x334155,
         border: 0x64748b,
-        fontSize: 10,
+        fontSize: 11,
         radius: 9,
       }
     );
-    const shortcuts = this.addTextTo(
-      container,
-      center,
-      134,
-      'Space Spin · A-Z Letter · Tab Swap · M/Esc Menu',
-      {
-        fontFamily: FONT_MONO,
-        fontSize: '10px',
-        color: '#94A3B8',
-        align: 'center',
-      },
-      0.5,
-      0.5
-    );
-    this.fitTextToBox(shortcuts, 420, 18);
 
-    this.addTextTo(
-      container,
-      left,
-      162,
-      'PACK & NAVIGATION',
-      {
-        fontFamily: FONT_BODY,
-        fontSize: '11px',
-        fontStyle: 'bold',
-        color: '#CBD5E1',
-      },
-      0,
-      0.5
-    );
-    this.addButton(container, center, 192, width, 34, 'Load .json Settings Pack', {
+    // 4. Pack & Navigation Footer (y: 232..290) — 3 balanced buttons (140px * 3 + 10px * 2 = 440px)
+    const footBtnW = 140;
+    const footGap = 10;
+    this.addButton(container, innerLeft + footBtnW / 2, 251, footBtnW, 38, 'Load .json', {
       onClick: () => this.callbacks.onOpenJsonPicker(),
       fill: 0x4f46e5,
       border: 0xa5b4fc,
@@ -1335,29 +1393,53 @@ export class HostMenuOverlay {
       fontSize: 12,
       radius: 10,
     });
+    this.addButton(
+      container,
+      innerLeft + footBtnW + footGap + footBtnW / 2,
+      251,
+      footBtnW,
+      38,
+      'Tutorial & Demo',
+      {
+        onClick: () => this.callbacks.onOpenTutorial?.(),
+        fill: 0xb45309,
+        border: 0xfacc15,
+        textColor: '#FEF3C7',
+        fontSize: 12,
+        radius: 10,
+      }
+    );
+    this.addButton(
+      container,
+      innerLeft + innerW - footBtnW / 2,
+      251,
+      footBtnW,
+      38,
+      'Create Mode',
+      {
+        onClick: () => this.callbacks.onBackToCreate(),
+        fill: 0x334155,
+        border: 0x64748b,
+        textColor: '#F1F5F9',
+        fontSize: 12,
+        radius: 10,
+      }
+    );
     const caption = this.addTextTo(
       container,
       center,
-      222,
-      'Or drag & drop a .json pack onto the TV stage',
+      282,
+      'Tip: You can also drag & drop any .json pack directly onto the TV stage',
       {
         fontFamily: FONT_BODY,
         fontSize: '10px',
-        color: '#94A3B8',
+        color: '#64748B',
         align: 'center',
       },
       0.5,
       0.5
     );
-    this.fitTextToBox(caption, 420, 18);
-    this.addButton(container, center, 254, width, 34, '← Back to Create Mode', {
-      onClick: () => this.callbacks.onBackToCreate(),
-      fill: 0x334155,
-      border: 0x64748b,
-      textColor: '#F1F5F9',
-      fontSize: 12,
-      radius: 9,
-    });
+    this.fitTextToBox(caption, 460, 16);
   }
 
   private addButton(

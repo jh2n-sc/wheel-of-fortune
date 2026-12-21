@@ -154,8 +154,8 @@ export function parseGamePackJson(rawText: string): { pack?: GamePack; error?: s
             : 'Classroom Wheel Show',
         theme,
         ageLevel,
-        freeVowels: typeof parsed.freeVowels === 'boolean' ? parsed.freeVowels : true,
-        vowelCost: Math.max(0, Math.round(Number(parsed.vowelCost ?? 100))),
+        freeVowels: typeof parsed.freeVowels === 'boolean' ? parsed.freeVowels : false,
+        vowelCost: Math.max(0, Math.round(Number(parsed.vowelCost ?? 150))),
         autoRevealFirstLetter: Boolean(parsed.autoRevealFirstLetter),
         showClueByDefault:
           typeof parsed.showClueByDefault === 'boolean' ? parsed.showClueByDefault : true,
