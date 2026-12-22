@@ -137,21 +137,17 @@ export function App() {
   };
 
   const isPlay = activePanel === 'play';
-  // The Create Game Studio and Load Settings share the dark game-app chrome;
-  // the Main Menu paints its own full-screen surface and Tutorial & Demo keeps
-  // its bright classroom theme.
-  const isStudio = activePanel === 'create' || activePanel === 'settings';
+  // Create Game Studio, Load Settings, and Tutorial & Demo share the cohesive
+  // dark-navy TV game-show studio chrome; Main Menu paints its own full-screen surface.
+  const isStudio =
+    activePanel === 'create' || activePanel === 'settings' || activePanel === 'tutorial';
   const showTopNav = !isPlay && activePanel !== 'menu';
 
   const navLinkClass = (active: boolean) =>
     `py-1.5 border-b-2 transition-colors whitespace-nowrap shrink-0 cursor-pointer select-none touch-manipulation ${
       active
-        ? isStudio
-          ? 'border-amber-400 text-amber-300'
-          : 'border-indigo-600 text-indigo-700'
-        : isStudio
-        ? 'border-transparent text-slate-300 hover:text-white'
-        : 'border-transparent text-slate-600 hover:text-slate-900'
+        ? 'border-amber-400 text-amber-300'
+        : 'border-transparent text-slate-300 hover:text-white'
     }`;
 
   return (

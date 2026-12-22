@@ -43,6 +43,11 @@ interface TutorialDemoPanelProps {
 
 type TutorialMode = 'rules' | 'demo';
 
+const SURFACE_CARD =
+  'rounded-2xl bg-slate-900/92 border border-slate-800/90 shadow-xl shadow-slate-950/60';
+const TOUCH_PRESS =
+  'select-none touch-manipulation active:scale-[0.97] transition-all duration-150';
+
 const DEMO_PACK: GamePack = {
   schemaVersion: 1,
   title: 'Tryout Demo Show',
@@ -91,7 +96,7 @@ const MINI_WHEEL_WEDGES: MiniWedge[] = [
     textColor: '#FFFFFF',
     strokeColor: '#0F172A',
     type: 'POINTS',
-    summary: 'Points! Earn 200 pts for every matching consonant you reveal.',
+    summary: 'Points! Earn 200 pts for every matching consonant you reveal on the board.',
   },
   {
     id: 'mw-2',
@@ -100,7 +105,7 @@ const MINI_WHEEL_WEDGES: MiniWedge[] = [
     textColor: '#FFFFFF',
     strokeColor: '#0F172A',
     type: 'FREE_LETTER',
-    summary: 'Free Letter! Pick any letter safely—even a vowel costs 0 points!',
+    summary: 'Free Letter! Pick any letter safely — even a vowel costs 0 points!',
   },
   {
     id: 'mw-3',
@@ -118,7 +123,7 @@ const MINI_WHEEL_WEDGES: MiniWedge[] = [
     textColor: '#FDE047',
     strokeColor: '#0F172A',
     type: 'OOPS_HALF',
-    summary: 'Oops! Your team loses half its points and the turn passes.',
+    summary: 'Oops! Your team loses half its points and the turn passes to the next team.',
   },
   {
     id: 'mw-5',
@@ -127,7 +132,7 @@ const MINI_WHEEL_WEDGES: MiniWedge[] = [
     textColor: '#0F172A',
     strokeColor: '#FFFFFF',
     type: 'DOUBLE_POINTS',
-    summary: 'Star x2! Doubles your points on your next matching consonant!',
+    summary: 'Star x2! Doubles the points you earn on your next matching consonant!',
   },
   {
     id: 'mw-6',
@@ -136,12 +141,12 @@ const MINI_WHEEL_WEDGES: MiniWedge[] = [
     textColor: '#0F172A',
     strokeColor: '#FFFFFF',
     type: 'SKIP_TURN',
-    summary: 'Skip Turn! Your score stays safe, and the next team spins.',
+    summary: 'Skip Turn! Your points stay completely safe, and the next team spins.',
   },
 ];
 
 // ============================================================================
-// Interactive Step 1 Widget: Mini Spinning Wheel
+// Step 1 Widget: Glowing Studio Mini Spinning Wheel
 // ============================================================================
 const InteractiveMiniWheel: React.FC = () => {
   const [rotationDeg, setRotationDeg] = useState(18);
@@ -196,16 +201,44 @@ const InteractiveMiniWheel: React.FC = () => {
     rafRef.current = requestAnimationFrame(step);
   };
 
-  const cx = 140;
-  const cy = 140;
+  const cx = 148;
+  const cy = 148;
   const radius = 114;
   const sliceDeg = 360 / MINI_WHEEL_WEDGES.length;
 
+  const bulbs = useMemo(
+    () =>
+      Array.from({ length: 16 }, (_, idx) => {
+        const rad = ((idx * (360 / 16) - 90) * Math.PI) / 180;
+        return {
+          idx,
+          x: cx + Math.cos(rad) * (radius + 9),
+          y: cy + Math.sin(rad) * (radius + 9),
+        };
+      }),
+    []
+  );
+
   return (
-    <div className="flex flex-col sm:flex-row items-center gap-6">
-      <div className="relative shrink-0">
-        <svg viewBox="0 0 280 280" className="w-60 h-60 drop-shadow-md select-none">
-          <circle cx={cx} cy={cy} r={radius + 14} fill="#1E293B" stroke="#FACC15" strokeWidth={4} />
+    <div className="grid grid-cols-1 md:grid-cols-12 gap-6 items-center">
+      <div className="md:col-span-5 flex justify-center">
+        <svg
+          viewBox="0 0 296 296"
+          className="w-64 h-64 sm:w-72 sm:h-72 drop-shadow-[0_0_32px_rgba(250,204,21,0.24)] select-none"
+          role="img"
+          aria-label="Interactive practice wheel"
+        >
+          <circle cx={cx} cy={cy} r={radius + 26} fill="#FACC15" opacity={0.07} />
+          <circle cx={cx} cy={cy} r={radius + 17} fill="#0F172A" stroke="#FACC15" strokeWidth={4.5} />
+          {bulbs.map((b) => (
+            <circle
+              key={b.idx}
+              cx={b.x}
+              cy={b.y}
+              r={3.6}
+              fill={b.idx % 2 === 0 ? '#FEF08A' : '#F59E0B'}
+            />
+          ))}
           <g transform={`rotate(${rotationDeg.toFixed(1)} ${cx} ${cy})`}>
             {MINI_WHEEL_WEDGES.map((w, idx) => {
               const startDeg = idx * sliceDeg - 90;
@@ -259,10 +292,10 @@ const InteractiveMiniWheel: React.FC = () => {
             fontWeight={800}
             fontFamily="Fredoka, system-ui, sans-serif"
           >
-            SPIN
+            SPIN!
           </text>
           <polygon
-            points={`${cx - 11},8 ${cx + 11},8 ${cx},34`}
+            points={`${cx - 12},12 ${cx + 12},12 ${cx},40`}
             fill="#EF4444"
             stroke="#FFFFFF"
             strokeWidth={2.5}
@@ -270,28 +303,35 @@ const InteractiveMiniWheel: React.FC = () => {
         </svg>
       </div>
 
-      <div className="flex-1 space-y-4 text-center sm:text-left">
+      <div className="md:col-span-7 space-y-5 text-center md:text-left">
+        <div className="space-y-2">
+          <p className="text-sm sm:text-base text-slate-300 leading-relaxed">
+            Every classroom turn starts with a spin. The pointer decides how many points each
+            matching consonant is worth—or triggers a fun bonus or surprise wedge.
+          </p>
+        </div>
+
         <button
           type="button"
           onClick={spinMiniWheel}
           disabled={spinning}
-          className="h-12 px-6 rounded-xl bg-amber-400 hover:bg-amber-300 disabled:opacity-60 text-slate-950 font-display font-bold text-base shadow-sm cursor-pointer transition-transform active:scale-95"
+          className={`min-h-[48px] px-7 rounded-xl bg-gradient-to-b from-amber-300 to-amber-400 hover:from-amber-200 hover:to-amber-300 disabled:opacity-60 text-slate-950 font-display font-bold text-base shadow-[0_0_24px_rgba(250,204,21,0.3)] cursor-pointer ${TOUCH_PRESS}`}
         >
           {spinning ? 'Spinning...' : 'Give It a Practice Spin!'}
         </button>
 
-        <div className="p-4 rounded-xl bg-slate-900 text-white border border-slate-700 min-h-[88px] flex flex-col justify-center">
+        <div className="p-4 sm:p-5 rounded-2xl bg-slate-950/90 border border-slate-800 min-h-[96px] flex flex-col justify-center">
           {landed ? (
             <>
               <p className="font-display font-bold text-lg text-amber-300">
-                You landed on: {landed.label}!
+                Landed on {landed.label}
               </p>
-              <p className="text-sm text-slate-200 mt-1">{landed.summary}</p>
+              <p className="text-sm text-slate-200 mt-1 leading-relaxed">{landed.summary}</p>
             </>
           ) : (
-            <p className="text-sm text-slate-300">
-              Click <strong>Give It a Practice Spin!</strong> to feel the wheel tick and see what
-              each slice does.
+            <p className="text-sm text-slate-400 leading-relaxed">
+              Press <strong className="text-slate-200">Give It a Practice Spin!</strong> to hear
+              the wheel pegs tick and test how different slices affect a turn.
             </p>
           )}
         </div>
@@ -301,7 +341,7 @@ const InteractiveMiniWheel: React.FC = () => {
 };
 
 // ============================================================================
-// Interactive Step 2 Widget: Consonant Guessing Sandbox
+// Step 2 Widget: Consonant Guessing TV Board Sandbox
 // ============================================================================
 const InteractiveConsonantLesson: React.FC = () => {
   const phrase = 'HAPPY DOG';
@@ -309,7 +349,7 @@ const InteractiveConsonantLesson: React.FC = () => {
   const [missed, setMissed] = useState<string[]>([]);
   const [score, setScore] = useState(0);
   const [feedback, setFeedback] = useState(
-    'Pretend you just spun 200 pts! Tap a consonant below to see how scoring multiplies.'
+    'Imagine you just spun 200 pts! Tap a consonant below (try P for a double hit) to see how scoring multiplies.'
   );
 
   const tryConsonant = (letter: string) => {
@@ -321,13 +361,13 @@ const InteractiveConsonantLesson: React.FC = () => {
       setScore((prev) => prev + earned);
       soundEngine.playLetterHit(count);
       setFeedback(
-        `Awesome! "${letter}" appears ${count} ${count === 1 ? 'time' : 'times'} — you earn ${count} × 200 = +${earned} points and keep your turn!`
+        `Nice pick! "${letter}" appears ${count} ${count === 1 ? 'time' : 'times'} — you earn ${count} × 200 = +${earned} pts and keep your turn!`
       );
     } else {
       setMissed((prev) => [...prev, letter]);
       soundEngine.playWrongGuess();
       setFeedback(
-        `No "${letter}" in this puzzle! No points are lost, and the turn moves to the next team.`
+        `No "${letter}" on the board! Your score stays safe, and the turn moves to the next classroom team.`
       );
     }
   };
@@ -336,39 +376,45 @@ const InteractiveConsonantLesson: React.FC = () => {
     setRevealed(['H']);
     setMissed([]);
     setScore(0);
-    setFeedback('Reset! Try tapping P (appears twice for +400 pts!) or M to test a miss.');
+    setFeedback('Board reset! Try tapping P (+400 pts!) or M to practice a miss.');
   };
 
   return (
-    <div className="space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-2 bg-slate-900 rounded-xl p-4 border-2 border-sky-400/60">
-        <div className="flex items-center gap-1.5 flex-wrap justify-center mx-auto">
-          {phrase.split('').map((ch, idx) =>
-            ch === ' ' ? (
-              <span key={idx} className="w-4" />
-            ) : (
-              <span
-                key={idx}
-                className={`w-10 h-11 rounded-lg font-display font-bold text-xl flex items-center justify-center transition-all ${
-                  revealed.includes(ch)
-                    ? 'bg-white text-slate-900 border-b-4 border-emerald-400 scale-105'
-                    : 'bg-sky-900 text-sky-300/40 border-b-4 border-sky-700'
-                }`}
-              >
-                {revealed.includes(ch) ? ch : '★'}
-              </span>
-            )
-          )}
+    <div className="space-y-5">
+      {/* Illuminated Classroom TV Board */}
+      <div className="rounded-2xl bg-slate-950 border-2 border-amber-400/55 p-5 shadow-[0_0_28px_rgba(250,204,21,0.12)] flex flex-col sm:flex-row items-center justify-between gap-4">
+        <div className="space-y-2 flex-1">
+          <p className="text-xs font-display font-bold text-amber-300 text-center tracking-wide">
+            Friendly Animal
+          </p>
+          <div className="flex items-center gap-1.5 sm:gap-2 flex-wrap justify-center">
+            {phrase.split('').map((ch, idx) =>
+              ch === ' ' ? (
+                <span key={idx} className="w-3 sm:w-5" />
+              ) : (
+                <span
+                  key={idx}
+                  className={`w-10 h-12 sm:w-11 sm:h-13 rounded-lg font-display font-bold text-xl sm:text-2xl flex items-center justify-center transition-all duration-200 ${
+                    revealed.includes(ch)
+                      ? 'bg-white text-slate-950 border-b-4 border-emerald-400 shadow-md scale-105'
+                      : 'bg-sky-950 text-amber-300/35 border-b-4 border-sky-800'
+                  }`}
+                >
+                  {revealed.includes(ch) ? ch : '★'}
+                </span>
+              )
+            )}
+          </div>
         </div>
-        <div className="text-right ml-auto">
-          <span className="block text-[11px] uppercase tracking-wider text-slate-400 font-semibold">
-            Practice Score
-          </span>
-          <span className="font-mono font-bold text-2xl text-amber-300 tabular-nums">{score}</span>
+
+        <div className="sm:border-l sm:border-slate-800 sm:pl-6 text-center sm:text-right shrink-0">
+          <span className="block text-xs font-semibold text-slate-400">Practice Score</span>
+          <span className="font-mono font-bold text-3xl text-amber-300 tabular-nums">{score}</span>
         </div>
       </div>
 
-      <div className="flex flex-wrap items-center justify-center gap-2">
+      {/* Tactile Game-Show Consonant Keycaps */}
+      <div className="flex flex-wrap items-center justify-center gap-2.5">
         {['P', 'D', 'G', 'Y', 'M', 'T', 'S'].map((letter) => {
           const isHit = revealed.includes(letter);
           const isMiss = missed.includes(letter);
@@ -378,12 +424,12 @@ const InteractiveConsonantLesson: React.FC = () => {
               type="button"
               disabled={isHit || isMiss}
               onClick={() => tryConsonant(letter)}
-              className={`w-12 h-12 rounded-xl font-display font-bold text-lg border-2 transition-all cursor-pointer ${
+              className={`w-13 h-13 rounded-xl font-display font-bold text-xl border-2 cursor-pointer ${TOUCH_PRESS} ${
                 isHit
-                  ? 'bg-emerald-700 border-emerald-400 text-emerald-100 cursor-default'
+                  ? 'bg-emerald-900/80 border-emerald-400 text-emerald-200 cursor-default'
                   : isMiss
-                  ? 'bg-slate-200 border-slate-300 text-slate-400 line-through cursor-default'
-                  : 'bg-white hover:bg-sky-50 border-sky-400 text-slate-900 hover:-translate-y-0.5 shadow-xs'
+                  ? 'bg-slate-800/60 border-slate-700 text-slate-500 line-through cursor-default opacity-60'
+                  : 'bg-white hover:bg-sky-50 border-sky-400 text-slate-950 shadow-md hover:-translate-y-0.5'
               }`}
             >
               {letter}
@@ -393,14 +439,14 @@ const InteractiveConsonantLesson: React.FC = () => {
         <button
           type="button"
           onClick={reset}
-          className="h-12 px-3 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
+          className={`h-13 px-4 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 text-xs font-semibold flex items-center gap-1.5 cursor-pointer ${TOUCH_PRESS}`}
         >
           <RotateCcw className="w-3.5 h-3.5" />
           <span>Reset</span>
         </button>
       </div>
 
-      <p className="text-sm text-slate-700 bg-sky-50 border border-sky-200 rounded-lg px-4 py-3 font-medium">
+      <p className="text-sm text-sky-100 bg-sky-950/60 border border-sky-500/35 rounded-xl px-4 py-3.5 leading-relaxed">
         {feedback}
       </p>
     </div>
@@ -408,7 +454,7 @@ const InteractiveConsonantLesson: React.FC = () => {
 };
 
 // ============================================================================
-// Interactive Step 3 Widget: Paid Vowels & Clean Disabled State
+// Step 3 Widget: Paid Vowels & Clean Disabled Lock Trainer
 // ============================================================================
 const InteractiveVowelLesson: React.FC = () => {
   const phrase = 'HAPPY DOG';
@@ -416,7 +462,7 @@ const InteractiveVowelLesson: React.FC = () => {
   const [revealed, setRevealed] = useState<string[]>(['H', 'P', 'D', 'G', 'Y']);
   const [usedVowels, setUsedVowels] = useState<string[]>([]);
   const [feedback, setFeedback] = useState(
-    'You have 250 points! Click a yellow vowel (A or O) to buy it for 150 pts — then see how vowels disable once your score drops below 150!'
+    'Your team has 250 pts! Tap a yellow vowel (A or O) to buy it for 150 pts—then watch remaining vowels cleanly disable once you drop under 150.'
   );
 
   const canAfford = teamScore >= 150;
@@ -430,7 +476,7 @@ const InteractiveVowelLesson: React.FC = () => {
       setRevealed((prev) => [...prev, v]);
       soundEngine.playLetterHit(count);
       setFeedback(
-        `Bought "${v}" for -150 pts! Notice vowels don't earn wheel points—they help you unlock the secret word. Now your score is under 150, so remaining vowels disable cleanly!`
+        `Bought "${v}" for -150 pts! Vowels help reveal the word without earning wheel points. Now with ${teamScore - 150} pts left, the remaining vowels lock cleanly.`
       );
     } else {
       soundEngine.playWrongGuess();
@@ -441,19 +487,19 @@ const InteractiveVowelLesson: React.FC = () => {
   };
 
   return (
-    <div className="space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-3 bg-slate-900 rounded-xl p-4 border-2 border-amber-400/70">
-        <div className="flex items-center gap-1.5 flex-wrap justify-center mx-auto">
+    <div className="space-y-5">
+      <div className="rounded-2xl bg-slate-950 border-2 border-amber-400/55 p-5 shadow-[0_0_28px_rgba(250,204,21,0.12)] flex flex-col sm:flex-row items-center justify-between gap-4">
+        <div className="flex items-center gap-1.5 sm:gap-2 flex-wrap justify-center flex-1">
           {phrase.split('').map((ch, idx) =>
             ch === ' ' ? (
-              <span key={idx} className="w-4" />
+              <span key={idx} className="w-3 sm:w-5" />
             ) : (
               <span
                 key={idx}
-                className={`w-10 h-11 rounded-lg font-display font-bold text-xl flex items-center justify-center ${
+                className={`w-10 h-12 sm:w-11 sm:h-13 rounded-lg font-display font-bold text-xl sm:text-2xl flex items-center justify-center ${
                   revealed.includes(ch)
-                    ? 'bg-white text-slate-900 border-b-4 border-amber-400'
-                    : 'bg-slate-800 text-amber-300/40 border-b-4 border-slate-700'
+                    ? 'bg-white text-slate-950 border-b-4 border-amber-400 shadow-md'
+                    : 'bg-slate-900 text-amber-300/45 border-b-4 border-slate-700'
                 }`}
               >
                 {revealed.includes(ch) ? ch : '?'}
@@ -461,12 +507,11 @@ const InteractiveVowelLesson: React.FC = () => {
             )
           )}
         </div>
-        <div className="flex items-center gap-3 ml-auto">
+
+        <div className="flex items-center gap-4 sm:border-l sm:border-slate-800 sm:pl-6 shrink-0">
           <div className="text-right">
-            <span className="block text-[11px] uppercase tracking-wider text-slate-400 font-semibold">
-              Team Score
-            </span>
-            <span className="font-mono font-bold text-2xl text-amber-300 tabular-nums">
+            <span className="block text-xs font-semibold text-slate-400">Team Score</span>
+            <span className="font-mono font-bold text-3xl text-amber-300 tabular-nums">
               {teamScore}
             </span>
           </div>
@@ -478,14 +523,15 @@ const InteractiveVowelLesson: React.FC = () => {
               setUsedVowels([]);
               setFeedback('Score refilled to 250 pts! Yellow vowels are enabled again.');
             }}
-            className="h-9 px-3 rounded-lg bg-slate-700 hover:bg-slate-600 text-white text-xs font-semibold cursor-pointer whitespace-nowrap"
+            className={`min-h-[44px] px-3.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-100 text-xs font-semibold cursor-pointer whitespace-nowrap ${TOUCH_PRESS}`}
           >
             Refill 250 pts
           </button>
         </div>
       </div>
 
-      <div className="flex flex-wrap items-center justify-center gap-2.5">
+      {/* Vowel Tiles: Golden when affordable, muted disabled slate when locked */}
+      <div className="flex flex-wrap items-center justify-center gap-3">
         {['A', 'E', 'I', 'O', 'U'].map((v) => {
           const isUsed = usedVowels.includes(v);
           const isDisabled = isUsed || !canAfford;
@@ -495,12 +541,12 @@ const InteractiveVowelLesson: React.FC = () => {
               type="button"
               disabled={isDisabled}
               onClick={() => buyVowel(v)}
-              className={`w-14 h-12 rounded-xl font-display font-bold text-xl border-2 transition-all ${
+              className={`w-14 h-13 rounded-xl font-display font-bold text-2xl border-2 ${TOUCH_PRESS} ${
                 isUsed
-                  ? 'bg-emerald-800 border-emerald-400 text-emerald-100 cursor-default'
+                  ? 'bg-emerald-900/80 border-emerald-400 text-emerald-200 cursor-default'
                   : !canAfford
-                  ? 'bg-slate-700/60 border-slate-500 text-slate-400 opacity-60 cursor-not-allowed'
-                  : 'bg-amber-400 hover:bg-amber-300 border-amber-200 text-slate-950 shadow-xs cursor-pointer hover:-translate-y-0.5'
+                  ? 'bg-slate-800/80 border-slate-600 text-slate-400 opacity-55 cursor-not-allowed'
+                  : 'bg-amber-400 hover:bg-amber-300 border-amber-200 text-slate-950 shadow-[0_0_16px_rgba(250,204,21,0.28)] cursor-pointer hover:-translate-y-0.5'
               }`}
             >
               {v}
@@ -509,7 +555,7 @@ const InteractiveVowelLesson: React.FC = () => {
         })}
       </div>
 
-      <p className="text-sm text-amber-950 bg-amber-50 border border-amber-200 rounded-lg px-4 py-3 font-medium">
+      <p className="text-sm text-amber-100 bg-amber-950/45 border border-amber-400/35 rounded-xl px-4 py-3.5 leading-relaxed">
         {feedback}
       </p>
     </div>
@@ -517,51 +563,60 @@ const InteractiveVowelLesson: React.FC = () => {
 };
 
 // ============================================================================
-// Interactive Step 4 Widget: Special Wedges Simulator
+// Step 4 Widget: Special & Surprise Wedges Simulator
 // ============================================================================
 const InteractiveSpecialWedges: React.FC = () => {
-  const [demoScore, setDemoScore] = useState(400);
   const [selectedId, setSelectedId] = useState<string>('star');
 
   const cards = [
     {
       id: 'star',
       label: 'STAR x2',
-      badge: 'bg-amber-400 text-slate-950',
+      chipClass: 'bg-amber-400 text-slate-950',
       resultScore: 800,
-      text: 'Doubles the points earned on your next matching consonant!',
+      deltaLabel: '2× next hit',
+      deltaClass: 'text-emerald-300',
+      text: 'Doubles the points earned on your team’s next matching consonant!',
       sound: () => soundEngine.playBonusSparkle(),
     },
     {
       id: 'free',
       label: 'FREE LETTER',
-      badge: 'bg-pink-500 text-white',
+      chipClass: 'bg-pink-500 text-white',
       resultScore: 600,
-      text: 'Pick ANY letter (even a vowel for free!) and earn bonus points if it matches.',
+      deltaLabel: 'Free vowel + bonus',
+      deltaClass: 'text-emerald-300',
+      text: 'Pick ANY letter safely—even a vowel costs 0 points, plus bonus points on a match!',
       sound: () => soundEngine.playBonusSparkle(),
     },
     {
       id: 'oops',
       label: 'OOPS! -50%',
-      badge: 'bg-violet-900 text-yellow-300',
+      chipClass: 'bg-violet-900 text-yellow-300 ring-1 ring-yellow-300/50',
       resultScore: 200,
-      text: 'Kid-friendly twist! Cuts your score in half instead of wiping it to zero.',
+      deltaLabel: '-50% points',
+      deltaClass: 'text-amber-300',
+      text: 'Kid-friendly twist! Cuts the team’s points in half instead of wiping them to zero.',
       sound: () => soundEngine.playOopsOrBankrupt(),
     },
     {
       id: 'skip',
       label: 'SKIP TURN',
-      badge: 'bg-slate-300 text-slate-900',
+      chipClass: 'bg-slate-300 text-slate-950',
       resultScore: 400,
-      text: 'Your points stay completely safe, and the next team gets a spin.',
+      deltaLabel: 'Points stay safe',
+      deltaClass: 'text-sky-300',
+      text: 'Your score stays completely safe, and the next classroom team gets a spin.',
       sound: () => soundEngine.playWrongGuess(),
     },
     {
       id: 'bankrupt',
       label: 'BANKRUPT',
-      badge: 'bg-slate-800 text-rose-300',
+      chipClass: 'bg-slate-800 text-rose-300 ring-1 ring-rose-400/50',
       resultScore: 0,
-      text: 'Classic elementary challenge! Resets the team score to 0 and passes the turn.',
+      deltaLabel: 'Reset to 0',
+      deltaClass: 'text-rose-300',
+      text: 'Classic elementary challenge! Resets the team’s points to 0 and passes the turn.',
       sound: () => soundEngine.playOopsOrBankrupt(),
     },
   ];
@@ -569,7 +624,7 @@ const InteractiveSpecialWedges: React.FC = () => {
   const activeCard = cards.find((c) => c.id === selectedId) ?? cards[0];
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-5">
       <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5">
         {cards.map((card) => {
           const active = card.id === selectedId;
@@ -579,17 +634,16 @@ const InteractiveSpecialWedges: React.FC = () => {
               type="button"
               onClick={() => {
                 setSelectedId(card.id);
-                setDemoScore(card.resultScore);
                 card.sound();
               }}
-              className={`p-3 rounded-xl border-2 text-center transition-all cursor-pointer ${
+              className={`min-h-[60px] p-3 rounded-xl border-2 flex items-center justify-center cursor-pointer ${TOUCH_PRESS} ${
                 active
-                  ? 'border-indigo-600 bg-indigo-50 shadow-xs -translate-y-0.5'
-                  : 'border-slate-200 bg-white hover:border-slate-300'
+                  ? 'border-amber-400 bg-amber-400/12 shadow-[0_0_20px_rgba(250,204,21,0.18)]'
+                  : 'border-slate-800 bg-slate-950/80 hover:border-slate-600'
               }`}
             >
               <span
-                className={`inline-block px-2 py-1 rounded-md font-display font-bold text-xs ${card.badge}`}
+                className={`px-2.5 py-1 rounded-lg font-display font-bold text-xs tracking-wide whitespace-nowrap ${card.chipClass}`}
               >
                 {card.label}
               </span>
@@ -598,17 +652,19 @@ const InteractiveSpecialWedges: React.FC = () => {
         })}
       </div>
 
-      <div className="p-4 rounded-xl bg-slate-900 text-white flex flex-col sm:flex-row items-center justify-between gap-4">
-        <div className="space-y-1 text-center sm:text-left">
-          <p className="font-display font-bold text-lg text-amber-300">{activeCard.label}</p>
-          <p className="text-sm text-slate-200">{activeCard.text}</p>
+      <div className="p-5 rounded-2xl bg-slate-950 border border-slate-800 flex flex-col sm:flex-row items-center justify-between gap-5">
+        <div className="space-y-1.5 text-center sm:text-left">
+          <p className="font-display font-bold text-xl text-white">{activeCard.label}</p>
+          <p className="text-sm text-slate-300 leading-relaxed max-w-xl">{activeCard.text}</p>
         </div>
-        <div className="shrink-0 text-center bg-slate-800 border border-slate-700 rounded-xl px-5 py-2.5">
-          <span className="block text-[11px] uppercase tracking-wider text-slate-400 font-semibold">
-            400 pts becomes
+
+        <div className="shrink-0 text-center bg-slate-900 border border-slate-800 rounded-xl px-5 py-3 min-w-[170px]">
+          <span className="block text-xs text-slate-400">400 pts becomes</span>
+          <span className="block font-mono font-bold text-3xl text-white tabular-nums mt-0.5">
+            {activeCard.resultScore}
           </span>
-          <span className="font-mono font-bold text-2xl text-emerald-300 tabular-nums">
-            {demoScore} pts
+          <span className={`block text-xs font-semibold mt-0.5 ${activeCard.deltaClass}`}>
+            {activeCard.deltaLabel}
           </span>
         </div>
       </div>
@@ -617,28 +673,28 @@ const InteractiveSpecialWedges: React.FC = () => {
 };
 
 // ============================================================================
-// Interactive Step 5 Widget: Solving & Teacher Host Controls
+// Step 5 Widget: Solving & Teacher Host Controls
 // ============================================================================
 const InteractiveSolveLesson: React.FC<{ onLaunchDemo: () => void }> = ({ onLaunchDemo }) => {
   const [result, setResult] = useState<'idle' | 'solved' | 'wrong'>('idle');
 
   return (
-    <div className="space-y-4">
-      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+    <div className="space-y-5">
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
         <button
           type="button"
           onClick={() => {
             setResult('solved');
             soundEngine.playRoundSolved();
           }}
-          className="p-4 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-left space-y-1 cursor-pointer transition-colors shadow-xs"
+          className={`p-4 rounded-2xl bg-emerald-600/90 hover:bg-emerald-500 border border-emerald-400/50 text-white text-left space-y-1.5 cursor-pointer shadow-lg shadow-emerald-950/50 ${TOUCH_PRESS}`}
         >
           <span className="flex items-center gap-2 font-display font-bold text-base">
             <CheckCircle2 className="w-5 h-5" />
             Try &ldquo;Correctly Guessed (+500)&rdquo;
           </span>
-          <span className="block text-xs text-emerald-100">
-            Reveals all tiles, awards +500 bonus points, and launches rainbow confetti!
+          <span className="block text-xs text-emerald-100 leading-relaxed">
+            Flips open every remaining tile, awards +500 bonus points, and launches confetti!
           </span>
         </button>
 
@@ -648,51 +704,51 @@ const InteractiveSolveLesson: React.FC<{ onLaunchDemo: () => void }> = ({ onLaun
             setResult('wrong');
             soundEngine.playWrongGuess();
           }}
-          className="p-4 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-left space-y-1 cursor-pointer transition-colors shadow-xs"
+          className={`p-4 rounded-2xl bg-rose-600/90 hover:bg-rose-500 border border-rose-400/50 text-white text-left space-y-1.5 cursor-pointer shadow-lg shadow-rose-950/50 ${TOUCH_PRESS}`}
         >
           <span className="flex items-center gap-2 font-display font-bold text-base">
             <XCircle className="w-5 h-5" />
             Try &ldquo;Incorrect Guess (-200)&rdquo;
           </span>
-          <span className="block text-xs text-rose-100">
-            Gently deducts 200 pts and passes the turn to the next classroom team.
+          <span className="block text-xs text-rose-100 leading-relaxed">
+            Gently deducts 200 pts (never below 0) and passes the turn to the next team.
           </span>
         </button>
       </div>
 
       {result !== 'idle' && (
         <div
-          className={`rounded-xl px-4 py-3 text-sm font-semibold border ${
+          className={`rounded-xl px-4 py-3.5 text-sm font-medium border ${
             result === 'solved'
-              ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
-              : 'bg-rose-50 border-rose-200 text-rose-900'
+              ? 'bg-emerald-950/80 border-emerald-500/50 text-emerald-100'
+              : 'bg-rose-950/80 border-rose-500/50 text-rose-100'
           }`}
         >
           {result === 'solved'
-            ? 'Hooray! All letters flip open, the winning team gets +500 points, and Professor Hoot celebrates with 3 confetti cannons!'
-            : 'Nice try! The team loses 200 points (never going below 0), and the next team gets their turn.'}
+            ? 'Hooray! Every letter flips open, the winning team earns +500 points, and Professor Hoot celebrates with 3 rainbow confetti cannons!'
+            : 'Nice try! The team loses 200 points, Professor Hoot cheers them on, and the next team steps up to spin.'}
         </div>
       )}
 
-      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
-        <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 flex items-start gap-3">
-          <Keyboard className="w-5 h-5 text-indigo-600 shrink-0 mt-0.5" />
-          <div className="text-xs text-slate-600 space-y-1">
-            <p className="font-bold text-slate-900">Quick Teacher Shortcuts</p>
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-3 border-t border-slate-800/80">
+        <div className="flex items-start gap-3">
+          <Keyboard className="w-5 h-5 text-amber-400 shrink-0 mt-0.5" />
+          <div className="text-xs text-slate-400 space-y-1 leading-relaxed">
+            <p className="font-semibold text-slate-100 text-sm">Teacher Keyboard Shortcuts</p>
             <p>
-              <strong className="font-mono text-slate-800">Space</strong> Spin Wheel ·{' '}
-              <strong className="font-mono text-slate-800">A–Z</strong> Pick Letter ·{' '}
-              <strong className="font-mono text-slate-800">Tab</strong> Swap Wheel / Letters
+              <strong className="font-mono text-amber-300">Space</strong> Spin Wheel ·{' '}
+              <strong className="font-mono text-amber-300">A–Z</strong> Pick Letter ·{' '}
+              <strong className="font-mono text-amber-300">Tab</strong> Swap Wheel / Letters
             </p>
           </div>
         </div>
-        <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 flex items-start gap-3">
-          <Monitor className="w-5 h-5 text-indigo-600 shrink-0 mt-0.5" />
-          <div className="text-xs text-slate-600 space-y-1">
-            <p className="font-bold text-slate-900">Split-Screen TV Presenter</p>
+        <div className="flex items-start gap-3">
+          <Monitor className="w-5 h-5 text-sky-400 shrink-0 mt-0.5" />
+          <div className="text-xs text-slate-400 space-y-1 leading-relaxed">
+            <p className="font-semibold text-slate-100 text-sm">Dual-Screen TV Presenter</p>
             <p>
-              Open the Host Menu in Play Mode to project the clean TV stage on your screen while
-              controlling clues &amp; answers privately on your laptop.
+              Project the clean TV stage on your classroom display while keeping secret answers and
+              host controls private on your phone or laptop.
             </p>
           </div>
         </div>
@@ -702,10 +758,10 @@ const InteractiveSolveLesson: React.FC<{ onLaunchDemo: () => void }> = ({ onLaun
         <button
           type="button"
           onClick={onLaunchDemo}
-          className="h-12 px-7 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-display font-bold text-base flex items-center gap-2 cursor-pointer shadow-sm transition-transform hover:scale-[1.02]"
+          className={`min-h-[50px] px-7 rounded-xl bg-gradient-to-b from-amber-300 to-amber-400 hover:from-amber-200 hover:to-amber-300 text-slate-950 font-display font-bold text-base flex items-center gap-2 cursor-pointer shadow-[0_0_28px_rgba(250,204,21,0.3)] ${TOUCH_PRESS}`}
         >
           <Gamepad2 className="w-5 h-5" />
-          <span>Play the Guided Tryout Demo Game!</span>
+          <span>Play the Guided Tryout Demo Game</span>
           <ArrowRight className="w-4 h-4" />
         </button>
       </div>
@@ -714,7 +770,7 @@ const InteractiveSolveLesson: React.FC<{ onLaunchDemo: () => void }> = ({ onLaun
 };
 
 // ============================================================================
-// Main Tutorial & Tryout Demo Panel
+// Main Tutorial & Tryout Demo Panel (Dark-Navy Game-Show Studio)
 // ============================================================================
 export const TutorialDemoPanel: React.FC<TutorialDemoPanelProps> = ({
   onGoToPlay,
@@ -774,7 +830,9 @@ export const TutorialDemoPanel: React.FC<TutorialDemoPanelProps> = ({
 
   const resetDemoRound = useCallback((nextIdx: number, resetAllScores = false) => {
     clearDemoSwingTimer();
-    const clamped = ((nextIdx % DEMO_PACK.puzzles.length) + DEMO_PACK.puzzles.length) % DEMO_PACK.puzzles.length;
+    const clamped =
+      ((nextIdx % DEMO_PACK.puzzles.length) + DEMO_PACK.puzzles.length) %
+      DEMO_PACK.puzzles.length;
     setDemoRoundIdx(clamped);
     setDemoUsedLetters(new Set());
     setDemoRevealedLetters([]);
@@ -826,7 +884,9 @@ export const TutorialDemoPanel: React.FC<TutorialDemoPanelProps> = ({
         );
       }
       soundEngine.playRoundSolved();
-      setDemoPrompt(`Woohoo! ${activeDemoTeam.name} solved "${currentDemoPuzzle.phrase}" (+${bonus} pts)!`);
+      setDemoPrompt(
+        `Woohoo! ${activeDemoTeam.name} solved "${currentDemoPuzzle.phrase}" (+${bonus} pts)!`
+      );
     },
     [demoStep, demoUniqueLetters, activeDemoTeam.name, demoActiveTeam, currentDemoPuzzle.phrase]
   );
@@ -1040,7 +1100,9 @@ export const TutorialDemoPanel: React.FC<TutorialDemoPanelProps> = ({
         );
         setDemoActiveTeam(nextTeam);
         setDemoStep('READY_TO_SPIN');
-        setDemoPrompt(`No "${upper}"! Turn passes to ${demoTeams[nextTeam].name} — spin the wheel!`);
+        setDemoPrompt(
+          `No "${upper}"! Turn passes to ${demoTeams[nextTeam].name} — spin the wheel!`
+        );
         clearDemoSwingTimer();
         swingTimerRef.current = window.setTimeout(() => {
           demoStageRef.current?.swingToWheel(false);
@@ -1154,28 +1216,34 @@ export const TutorialDemoPanel: React.FC<TutorialDemoPanelProps> = ({
 
   const steps = [
     {
+      short: 'Spin Wheel',
       title: '1. Spin the Big Classroom Wheel',
       subtitle: 'Start every turn by spinning for points or special surprise wedges.',
       content: <InteractiveMiniWheel />,
     },
     {
+      short: 'Consonants',
       title: '2. Pick a Consonant & Multiply Points',
       subtitle: 'Reveal matching consonants to earn (wheel points × matching tiles) and keep going!',
       content: <InteractiveConsonantLesson />,
     },
     {
+      short: 'Buy Vowels',
       title: '3. Buy Vowels (A, E, I, O, U)',
-      subtitle: 'Vowels cost 150 pts by default and automatically disable when a team needs more points.',
+      subtitle:
+        'Vowels cost 150 pts by default and automatically disable when a team needs more points.',
       content: <InteractiveVowelLesson />,
     },
     {
+      short: 'Wedges',
       title: '4. Special & Surprise Wedges',
       subtitle: 'Tap each colorful wedge below to see how it changes a team’s turn and score.',
       content: <InteractiveSpecialWedges />,
     },
     {
+      short: 'Solve & Host',
       title: '5. Solve the Puzzle & Host Controls',
-      subtitle: 'Teachers run the show from their laptop while students cheer at the TV!',
+      subtitle: 'Teachers run the show from their phone or laptop while students cheer at the TV!',
       content: <InteractiveSolveLesson onLaunchDemo={() => setMode('demo')} />,
     },
   ];
@@ -1183,309 +1251,325 @@ export const TutorialDemoPanel: React.FC<TutorialDemoPanelProps> = ({
   const currentLesson = steps[lessonStep];
 
   return (
-    <main className="mx-auto max-w-[1220px] px-4 sm:px-6 py-7 space-y-6">
-      {/* Header & Mode Switcher */}
-      <section className="flex flex-col md:flex-row md:items-center justify-between gap-4 pb-5 border-b border-slate-200">
-        <div className="flex items-center gap-4">
-          <img
-            src={MASCOT_OWL_URL}
-            alt="Professor Hoot Mascot"
-            className="w-14 h-14 rounded-full border-3 border-amber-400 shadow-sm object-cover shrink-0 bg-slate-900"
-          />
-          <div>
-            <h1 className="font-display font-bold text-2xl sm:text-3xl text-slate-900 tracking-tight">
-              Interactive Tutorial &amp; Tryout Demo
-            </h1>
-            <p className="text-sm text-slate-600">
-              Learn the rules with hands-on mini games, then test-drive a live guided classroom
-              round.
-            </p>
-          </div>
-        </div>
+    <div className="relative flex-1 overflow-x-hidden">
+      {/* Ambient TV Studio Glow matching Main Menu & Create Studio */}
+      <div aria-hidden="true" className="pointer-events-none absolute inset-0 overflow-hidden">
+        <div className="absolute -left-28 -top-24 h-72 w-72 rounded-full bg-amber-400/8 blur-3xl" />
+        <div className="absolute right-0 top-24 h-64 w-64 rounded-full bg-indigo-500/12 blur-3xl" />
+      </div>
 
-        <div className="flex items-center gap-2 bg-slate-100 p-1.5 rounded-xl border border-slate-200 shrink-0">
-          <button
-            type="button"
-            onClick={() => setMode('rules')}
-            className={`h-10 px-4 rounded-lg text-sm font-display font-bold flex items-center gap-2 cursor-pointer whitespace-nowrap transition-all ${
-              mode === 'rules'
-                ? 'bg-white text-indigo-700 shadow-xs'
-                : 'text-slate-600 hover:text-slate-900'
-            }`}
-          >
-            <BookOpen className="w-4 h-4" />
-            <span>Interactive Rules (5 Steps)</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => setMode('demo')}
-            className={`h-10 px-4 rounded-lg text-sm font-display font-bold flex items-center gap-2 cursor-pointer whitespace-nowrap transition-all ${
-              mode === 'demo'
-                ? 'bg-amber-400 text-slate-950 shadow-xs'
-                : 'text-slate-600 hover:text-slate-900'
-            }`}
-          >
-            <Gamepad2 className="w-4 h-4" />
-            <span>Play Tryout Demo</span>
-          </button>
-        </div>
-      </section>
-
-      {/* MODE 1: INTERACTIVE 5-STEP RULE EXPLORER */}
-      {mode === 'rules' && (
-        <div className="space-y-5">
-          {/* Interactive Stepper */}
-          <div className="grid grid-cols-5 gap-2">
-            {steps.map((s, idx) => {
-              const isCurrent = idx === lessonStep;
-              const isCompleted = idx < lessonStep;
-              return (
-                <button
-                  key={s.title}
-                  type="button"
-                  onClick={() => setLessonStep(idx)}
-                  className={`p-2.5 rounded-xl border text-left transition-all cursor-pointer ${
-                    isCurrent
-                      ? 'bg-indigo-600 border-indigo-600 text-white shadow-xs'
-                      : isCompleted
-                      ? 'bg-emerald-50 border-emerald-300 text-emerald-900 hover:bg-emerald-100'
-                      : 'bg-white border-slate-200 text-slate-600 hover:border-slate-300'
-                  }`}
-                >
-                  <span className="flex items-center justify-between text-xs font-bold">
-                    <span>Step {idx + 1}</span>
-                    {isCompleted && <Check className="w-3.5 h-3.5 text-emerald-600" />}
-                  </span>
-                  <span className="hidden sm:block text-xs truncate mt-0.5 opacity-90">
-                    {s.title.replace(/^\d+\.\s*/, '')}
-                  </span>
-                </button>
-              );
-            })}
+      <main className="relative z-10 mx-auto w-full max-w-[1200px] px-4 sm:px-6 pt-6 sm:pt-8 space-y-6 pb-[max(2.5rem,env(safe-area-inset-bottom))]">
+        {/* Studio Header & Mode Switcher */}
+        <section className="flex flex-col md:flex-row md:items-center justify-between gap-5 pb-5 border-b border-slate-800/90">
+          <div className="flex items-center gap-4 min-w-0">
+            <img
+              src={MASCOT_OWL_URL}
+              alt="Professor Hoot Mascot"
+              className="w-14 h-14 rounded-2xl ring-2 ring-amber-400/70 shadow-[0_0_24px_rgba(250,204,21,0.22)] object-cover shrink-0 bg-slate-900"
+            />
+            <div className="min-w-0">
+              <h1 className="font-display font-bold text-2xl sm:text-3xl text-white tracking-tight text-balance">
+                Interactive Tutorial &amp; Tryout Demo
+              </h1>
+              <p className="text-sm text-slate-400 mt-0.5">
+                Practice the rules hands-on with Professor Hoot, then test-drive a guided live round.
+              </p>
+            </div>
           </div>
 
-          {/* Active Lesson Stage Card */}
-          <section className="rounded-2xl bg-white border border-slate-200 p-6 sm:p-8 shadow-xs space-y-6">
-            <div className="space-y-1">
-              <h2 className="font-display font-bold text-xl sm:text-2xl text-slate-900">
-                {currentLesson.title}
-              </h2>
-              <p className="text-sm text-slate-600">{currentLesson.subtitle}</p>
-            </div>
+          {/* Sleek Dark Segmented Mode Switcher */}
+          <div className="flex items-center gap-1.5 bg-slate-900/95 p-1.5 rounded-2xl border border-slate-800 shrink-0">
+            <button
+              type="button"
+              onClick={() => setMode('rules')}
+              className={`min-h-[44px] px-4 rounded-xl text-sm font-display font-bold flex items-center gap-2 cursor-pointer whitespace-nowrap ${TOUCH_PRESS} ${
+                mode === 'rules'
+                  ? 'bg-amber-400/15 text-amber-200 ring-1 ring-amber-400/55'
+                  : 'text-slate-400 hover:text-white hover:bg-slate-800/60'
+              }`}
+            >
+              <BookOpen className="w-4 h-4" />
+              <span>Rules Guide</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setMode('demo')}
+              className={`min-h-[44px] px-4 rounded-xl text-sm font-display font-bold flex items-center gap-2 cursor-pointer whitespace-nowrap ${TOUCH_PRESS} ${
+                mode === 'demo'
+                  ? 'bg-gradient-to-b from-amber-300 to-amber-400 text-slate-950 shadow-[0_0_18px_rgba(250,204,21,0.3)]'
+                  : 'text-slate-400 hover:text-white hover:bg-slate-800/60'
+              }`}
+            >
+              <Gamepad2 className="w-4 h-4" />
+              <span>Tryout Demo</span>
+            </button>
+          </div>
+        </section>
 
-            <div>{currentLesson.content}</div>
+        {/* MODE 1: INTERACTIVE 5-STEP RULE EXPLORER */}
+        {mode === 'rules' && (
+          <div className="space-y-5">
+            {/* Sleek 5-Step Progress Track */}
+            <nav
+              aria-label="Tutorial Steps"
+              className="grid grid-cols-5 gap-1.5 p-1.5 rounded-2xl bg-slate-900/90 border border-slate-800/90"
+            >
+              {steps.map((s, idx) => {
+                const isCurrent = idx === lessonStep;
+                const isCompleted = idx < lessonStep;
+                return (
+                  <button
+                    key={s.title}
+                    type="button"
+                    onClick={() => setLessonStep(idx)}
+                    className={`min-h-[46px] px-2.5 sm:px-3.5 py-2 rounded-xl text-left cursor-pointer flex items-center gap-2.5 ${TOUCH_PRESS} ${
+                      isCurrent
+                        ? 'bg-amber-400/15 text-amber-200 ring-1 ring-amber-400/55'
+                        : isCompleted
+                        ? 'text-emerald-300 hover:bg-slate-800/70'
+                        : 'text-slate-400 hover:bg-slate-800/60 hover:text-slate-200'
+                    }`}
+                  >
+                    <span
+                      className={`h-6 w-6 rounded-full text-xs font-mono font-bold flex items-center justify-center shrink-0 ${
+                        isCurrent
+                          ? 'bg-amber-400 text-slate-950'
+                          : isCompleted
+                          ? 'bg-emerald-500/20 text-emerald-300 ring-1 ring-emerald-400/50'
+                          : 'bg-slate-800 text-slate-400'
+                      }`}
+                    >
+                      {isCompleted ? <Check className="w-3.5 h-3.5" /> : idx + 1}
+                    </span>
+                    <span className="hidden sm:block text-xs font-semibold truncate">{s.short}</span>
+                  </button>
+                );
+              })}
+            </nav>
 
-            {/* Bottom Prev / Next Lesson Controls */}
-            <div className="flex items-center justify-between pt-4 border-t border-slate-100">
-              <button
-                type="button"
-                disabled={lessonStep === 0}
-                onClick={() => setLessonStep((s) => Math.max(0, s - 1))}
-                className="h-10 px-4 rounded-lg bg-slate-100 hover:bg-slate-200 disabled:opacity-40 text-slate-800 text-sm font-semibold flex items-center gap-1.5 cursor-pointer"
-              >
-                <ChevronLeft className="w-4 h-4" />
-                <span>Previous</span>
-              </button>
+            {/* Active Interactive Stage Card */}
+            <section className={`${SURFACE_CARD} p-6 sm:p-8 space-y-6`}>
+              <div className="space-y-1 pb-4 border-b border-slate-800/80">
+                <h2 className="font-display font-bold text-xl sm:text-2xl text-white">
+                  {currentLesson.title}
+                </h2>
+                <p className="text-sm text-slate-400">{currentLesson.subtitle}</p>
+              </div>
 
-              <span className="text-xs font-mono font-semibold text-slate-400">
-                {lessonStep + 1} / {steps.length}
-              </span>
+              <div>{currentLesson.content}</div>
 
-              {lessonStep < steps.length - 1 ? (
+              {/* Clean Prev / Next Controls */}
+              <div className="flex items-center justify-between pt-5 border-t border-slate-800/80">
                 <button
                   type="button"
-                  onClick={() => setLessonStep((s) => Math.min(steps.length - 1, s + 1))}
-                  className="h-10 px-5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-semibold flex items-center gap-1.5 cursor-pointer"
+                  disabled={lessonStep === 0}
+                  onClick={() => setLessonStep((s) => Math.max(0, s - 1))}
+                  className={`min-h-[44px] px-4 rounded-xl bg-slate-950 border border-slate-800 hover:bg-slate-800 disabled:opacity-35 text-slate-200 text-sm font-semibold flex items-center gap-1.5 cursor-pointer ${TOUCH_PRESS}`}
                 >
-                  <span>Next Rule</span>
-                  <ChevronRight className="w-4 h-4" />
+                  <ChevronLeft className="w-4 h-4" />
+                  <span>Previous</span>
                 </button>
-              ) : (
-                <button
-                  type="button"
-                  onClick={() => setMode('demo')}
-                  className="h-10 px-5 rounded-lg bg-amber-400 hover:bg-amber-300 text-slate-950 font-display font-bold text-sm flex items-center gap-1.5 cursor-pointer"
-                >
-                  <Sparkles className="w-4 h-4" />
-                  <span>Try Live Demo</span>
-                </button>
-              )}
-            </div>
-          </section>
-        </div>
-      )}
 
-      {/* MODE 2: PLAYABLE GUIDED TRYOUT DEMO GAME */}
-      {mode === 'demo' && (
-        <div className="space-y-4">
-          {/* Guided Coach Bar & Milestone Progress */}
-          <section className="rounded-2xl bg-slate-900 text-white border border-slate-700 p-4 space-y-3 shadow-sm">
-            <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
-              <div className="flex items-center gap-3 min-w-0">
-                <img
-                  src={MASCOT_OWL_URL}
-                  alt="Professor Hoot Coach"
-                  className="w-11 h-11 rounded-full border-2 border-amber-400 shrink-0 object-cover"
-                />
-                <div className="min-w-0">
-                  <p className="text-[11px] font-bold uppercase tracking-wider text-amber-300">
-                    Professor Hoot&apos;s Live Coach · Round {demoRoundIdx + 1} of{' '}
-                    {DEMO_PACK.puzzles.length}
-                  </p>
-                  <p className="text-sm sm:text-base font-semibold text-white truncate">
-                    {demoPrompt}
-                  </p>
+                <span className="text-xs font-mono font-semibold text-slate-500 tabular-nums">
+                  Step {lessonStep + 1} of {steps.length}
+                </span>
+
+                {lessonStep < steps.length - 1 ? (
+                  <button
+                    type="button"
+                    onClick={() => setLessonStep((s) => Math.min(steps.length - 1, s + 1))}
+                    className={`min-h-[44px] px-5 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-display font-bold text-sm flex items-center gap-1.5 cursor-pointer ${TOUCH_PRESS}`}
+                  >
+                    <span>Next Rule</span>
+                    <ChevronRight className="w-4 h-4" />
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => setMode('demo')}
+                    className={`min-h-[44px] px-5 rounded-xl bg-gradient-to-b from-amber-300 to-amber-400 hover:from-amber-200 hover:to-amber-300 text-slate-950 font-display font-bold text-sm flex items-center gap-1.5 cursor-pointer shadow-[0_0_20px_rgba(250,204,21,0.28)] ${TOUCH_PRESS}`}
+                  >
+                    <Sparkles className="w-4 h-4" />
+                    <span>Try Live Demo</span>
+                  </button>
+                )}
+              </div>
+            </section>
+          </div>
+        )}
+
+        {/* MODE 2: PLAYABLE GUIDED TRYOUT DEMO GAME */}
+        {mode === 'demo' && (
+          <div className="space-y-4">
+            {/* Professor Hoot Live Coach Deck */}
+            <section className="rounded-2xl bg-slate-900/95 border border-amber-400/30 shadow-xl shadow-slate-950/60 p-4 sm:p-5 space-y-3.5">
+              <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+                <div className="flex items-center gap-3.5 min-w-0">
+                  <img
+                    src={MASCOT_OWL_URL}
+                    alt="Professor Hoot Coach"
+                    className="w-11 h-11 rounded-xl ring-2 ring-amber-400/70 shrink-0 object-cover bg-slate-950"
+                  />
+                  <div className="min-w-0">
+                    <p className="text-xs font-semibold text-amber-300">
+                      Professor Hoot&apos;s Live Coach · Round {demoRoundIdx + 1} of{' '}
+                      {DEMO_PACK.puzzles.length}
+                    </p>
+                    <p className="text-sm sm:text-base font-semibold text-white leading-snug">
+                      {demoPrompt}
+                    </p>
+                  </div>
+                </div>
+
+                {/* Teacher Demo Host Controls */}
+                <div className="flex flex-wrap items-center gap-2 shrink-0">
+                  {demoStep === 'ROUND_SOLVED' ? (
+                    <button
+                      type="button"
+                      onClick={() => resetDemoRound(demoRoundIdx + 1)}
+                      className={`min-h-[42px] px-4 rounded-xl bg-gradient-to-b from-amber-300 to-amber-400 hover:from-amber-200 hover:to-amber-300 text-slate-950 font-display font-bold text-xs sm:text-sm flex items-center gap-1.5 cursor-pointer whitespace-nowrap shadow-[0_0_20px_rgba(250,204,21,0.3)] ${TOUCH_PRESS}`}
+                    >
+                      <span>
+                        {demoRoundIdx + 1 < DEMO_PACK.puzzles.length
+                          ? 'Next Demo Round'
+                          : 'Play Demo Round 1 Again'}
+                      </span>
+                      <ArrowRight className="w-4 h-4" />
+                    </button>
+                  ) : (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => handleDemoSolve(500)}
+                        className={`min-h-[42px] px-3.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-display font-bold text-xs flex items-center gap-1.5 cursor-pointer whitespace-nowrap ${TOUCH_PRESS}`}
+                      >
+                        <CheckCircle2 className="w-4 h-4" />
+                        <span>Correctly Guessed (+500)</span>
+                      </button>
+                      <button
+                        type="button"
+                        disabled={demoStep === 'SPINNING'}
+                        onClick={handleDemoWrongGuess}
+                        className={`min-h-[42px] px-3.5 rounded-xl bg-rose-600 hover:bg-rose-500 disabled:opacity-40 text-white font-display font-bold text-xs flex items-center gap-1.5 cursor-pointer whitespace-nowrap ${TOUCH_PRESS}`}
+                      >
+                        <XCircle className="w-4 h-4" />
+                        <span>Wrong (-200)</span>
+                      </button>
+                      <button
+                        type="button"
+                        disabled={unrevealedDemoLetters.length === 0}
+                        onClick={handleDemoHintLetter}
+                        className={`min-h-[42px] px-3.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 disabled:opacity-40 text-sky-200 font-semibold text-xs flex items-center gap-1.5 cursor-pointer whitespace-nowrap ${TOUCH_PRESS}`}
+                      >
+                        <Lightbulb className="w-4 h-4 text-sky-400" />
+                        <span>Hint</span>
+                      </button>
+                    </>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => resetDemoRound(0, true)}
+                    className={`min-h-[42px] px-3 rounded-xl bg-slate-950 hover:bg-slate-800 border border-slate-800 text-slate-300 font-semibold text-xs flex items-center gap-1.5 cursor-pointer whitespace-nowrap ${TOUCH_PRESS}`}
+                  >
+                    <RotateCcw className="w-3.5 h-3.5" />
+                    <span>Reset</span>
+                  </button>
                 </div>
               </div>
 
-              {/* Teacher Demo Host Controls */}
-              <div className="flex flex-wrap items-center gap-2 shrink-0">
-                {demoStep === 'ROUND_SOLVED' ? (
-                  <button
-                    type="button"
-                    onClick={() => resetDemoRound(demoRoundIdx + 1)}
-                    className="h-9 px-4 rounded-lg bg-amber-400 hover:bg-amber-300 text-slate-950 font-display font-bold text-xs flex items-center gap-1.5 cursor-pointer whitespace-nowrap shadow-xs"
-                  >
-                    <span>
-                      {demoRoundIdx + 1 < DEMO_PACK.puzzles.length
-                        ? 'Next Demo Round'
-                        : 'Play Demo Round 1 Again'}
+              {/* Guided Milestones & Live Theme Preview Bar */}
+              <div className="flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-slate-800/80 text-xs">
+                <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5">
+                  {[
+                    { done: didSpin, label: '1. Spin Wheel' },
+                    { done: didConsonant, label: '2. Reveal Consonant' },
+                    { done: didVowel, label: '3. Buy a Vowel' },
+                    { done: didSolve, label: '4. Solve Puzzle' },
+                  ].map((m) => (
+                    <span
+                      key={m.label}
+                      className={`flex items-center gap-1.5 font-semibold ${
+                        m.done ? 'text-emerald-300' : 'text-slate-400'
+                      }`}
+                    >
+                      <Check
+                        className={`w-3.5 h-3.5 ${m.done ? 'text-emerald-400' : 'text-slate-600'}`}
+                      />
+                      {m.label}
                     </span>
-                    <ArrowRight className="w-4 h-4" />
-                  </button>
-                ) : (
-                  <>
+                  ))}
+                </div>
+
+                <div className="flex items-center gap-1.5">
+                  <span className="text-slate-500 mr-1">Stage Theme:</span>
+                  {(Object.keys(STAGE_THEMES) as StageThemeId[]).map((tId) => (
                     <button
+                      key={tId}
                       type="button"
-                      onClick={() => handleDemoSolve(500)}
-                      className="h-9 px-3 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-display font-bold text-xs flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+                      onClick={() => setDemoTheme(tId)}
+                      className={`px-2.5 py-1 rounded-lg text-xs font-semibold cursor-pointer transition-colors ${
+                        demoTheme === tId
+                          ? 'bg-amber-400 text-slate-950'
+                          : 'bg-slate-950 border border-slate-800 text-slate-300 hover:border-slate-600'
+                      }`}
                     >
-                      <CheckCircle2 className="w-4 h-4" />
-                      <span>Correctly Guessed (+500)</span>
+                      {STAGE_THEMES[tId].name.split(' ')[0]}
                     </button>
-                    <button
-                      type="button"
-                      disabled={demoStep === 'SPINNING'}
-                      onClick={handleDemoWrongGuess}
-                      className="h-9 px-3 rounded-lg bg-rose-600 hover:bg-rose-500 disabled:opacity-40 text-white font-display font-bold text-xs flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
-                    >
-                      <XCircle className="w-4 h-4" />
-                      <span>Wrong (-200)</span>
-                    </button>
-                    <button
-                      type="button"
-                      disabled={unrevealedDemoLetters.length === 0}
-                      onClick={handleDemoHintLetter}
-                      className="h-9 px-3 rounded-lg bg-sky-600 hover:bg-sky-500 disabled:opacity-40 text-white font-semibold text-xs flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
-                    >
-                      <Lightbulb className="w-4 h-4" />
-                      <span>Hint</span>
-                    </button>
-                  </>
-                )}
+                  ))}
+                </div>
+              </div>
+            </section>
+
+            {/* Real Interactive Phaser 16:9 Stage (Sandboxed Demo) */}
+            <div className="rounded-2xl overflow-hidden border-2 border-amber-400/35 bg-slate-950 shadow-[0_0_40px_rgba(0,0,0,0.65)] aspect-video w-full">
+              <PhaserStage
+                ref={demoStageRef}
+                stageState={demoStageState}
+                hideHostMenuButton={true}
+                onSpinComplete={handleDemoSpinComplete}
+                onWheelHubClick={handleDemoSpin}
+                onLetterClick={handleDemoLetterClick}
+                onTeamPodiumClick={(idx) => setDemoActiveTeam(idx)}
+                onNextRoundClick={() => resetDemoRound(demoRoundIdx + 1)}
+                onToggleStageViewClick={() => {
+                  if (demoStep === 'SPINNING' || demoStep === 'ROUND_SOLVED') return;
+                  if (demoViewMode === 'WHEEL_ACTIVE') {
+                    demoStageRef.current?.swingToLetters();
+                  } else {
+                    demoStageRef.current?.swingToWheel(false);
+                  }
+                }}
+                onStageViewModeChange={setDemoViewMode}
+                hostMenuCallbacks={noopMenuCallbacks}
+              />
+            </div>
+
+            {/* Cohesive Dark-Navy Footer Bar */}
+            <div className={`${SURFACE_CARD} px-5 py-4 flex flex-wrap items-center justify-between gap-3`}>
+              <p className="text-sm text-slate-400">
+                Practice scores stay right here in the sandbox—your saved classroom packs are safe.
+              </p>
+              <div className="flex items-center gap-2.5">
                 <button
                   type="button"
-                  onClick={() => resetDemoRound(0, true)}
-                  className="h-9 px-3 rounded-lg bg-slate-700 hover:bg-slate-600 text-slate-100 font-semibold text-xs flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+                  onClick={onGoToCreate}
+                  className={`min-h-[44px] px-4 rounded-xl bg-slate-950 border border-slate-700 hover:bg-slate-800 text-slate-200 text-sm font-semibold cursor-pointer whitespace-nowrap ${TOUCH_PRESS}`}
                 >
-                  <RotateCcw className="w-3.5 h-3.5" />
-                  <span>Reset</span>
+                  Customize Puzzles
+                </button>
+                <button
+                  type="button"
+                  onClick={onGoToPlay}
+                  className={`min-h-[44px] px-5 rounded-xl bg-gradient-to-b from-amber-300 to-amber-400 hover:from-amber-200 hover:to-amber-300 text-slate-950 font-display font-bold text-sm flex items-center gap-2 cursor-pointer whitespace-nowrap shadow-[0_0_20px_rgba(250,204,21,0.28)] ${TOUCH_PRESS}`}
+                >
+                  <Play className="w-4 h-4 fill-current" />
+                  <span>Start Real Classroom Show</span>
                 </button>
               </div>
             </div>
-
-            {/* Interactive Tryout Checklist & Theme Preview Switcher */}
-            <div className="flex flex-wrap items-center justify-between gap-3 pt-2.5 border-t border-slate-800 text-xs">
-              <div className="flex flex-wrap items-center gap-3">
-                {[
-                  { done: didSpin, label: '1. Spin Wheel' },
-                  { done: didConsonant, label: '2. Reveal Consonant' },
-                  { done: didVowel, label: '3. Buy a Vowel' },
-                  { done: didSolve, label: '4. Solve Puzzle' },
-                ].map((m) => (
-                  <span
-                    key={m.label}
-                    className={`flex items-center gap-1.5 font-semibold ${
-                      m.done ? 'text-emerald-300' : 'text-slate-400'
-                    }`}
-                  >
-                    <Check
-                      className={`w-3.5 h-3.5 ${m.done ? 'text-emerald-400' : 'text-slate-600'}`}
-                    />
-                    {m.label}
-                  </span>
-                ))}
-              </div>
-
-              <div className="flex items-center gap-1.5">
-                <span className="text-slate-400 mr-1">Try Theme:</span>
-                {(Object.keys(STAGE_THEMES) as StageThemeId[]).map((tId) => (
-                  <button
-                    key={tId}
-                    type="button"
-                    onClick={() => setDemoTheme(tId)}
-                    className={`px-2 py-1 rounded-md text-[11px] font-semibold cursor-pointer transition-colors ${
-                      demoTheme === tId
-                        ? 'bg-amber-400 text-slate-950'
-                        : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
-                    }`}
-                  >
-                    {STAGE_THEMES[tId].name.split(' ')[0]}
-                  </button>
-                ))}
-              </div>
-            </div>
-          </section>
-
-          {/* Real Interactive Phaser 16:9 Stage (Sandboxed Demo) */}
-          <div className="rounded-2xl overflow-hidden border-2 border-slate-800 bg-slate-950 shadow-xl aspect-video w-full">
-            <PhaserStage
-              ref={demoStageRef}
-              stageState={demoStageState}
-              hideHostMenuButton={true}
-              onSpinComplete={handleDemoSpinComplete}
-              onWheelHubClick={handleDemoSpin}
-              onLetterClick={handleDemoLetterClick}
-              onTeamPodiumClick={(idx) => setDemoActiveTeam(idx)}
-              onNextRoundClick={() => resetDemoRound(demoRoundIdx + 1)}
-              onToggleStageViewClick={() => {
-                if (demoStep === 'SPINNING' || demoStep === 'ROUND_SOLVED') return;
-                if (demoViewMode === 'WHEEL_ACTIVE') {
-                  demoStageRef.current?.swingToLetters();
-                } else {
-                  demoStageRef.current?.swingToWheel(false);
-                }
-              }}
-              onStageViewModeChange={setDemoViewMode}
-              hostMenuCallbacks={noopMenuCallbacks}
-            />
           </div>
-
-          {/* Ready for Real Show Footer */}
-          <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-white border border-slate-200 px-5 py-4">
-            <p className="text-sm text-slate-600">
-              Practice scores stay right here in the demo—your saved classroom pack is untouched!
-            </p>
-            <div className="flex items-center gap-2.5">
-              <button
-                type="button"
-                onClick={onGoToCreate}
-                className="h-10 px-4 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-800 text-sm font-semibold cursor-pointer whitespace-nowrap"
-              >
-                Customize Puzzles
-              </button>
-              <button
-                type="button"
-                onClick={onGoToPlay}
-                className="h-10 px-5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white font-display font-bold text-sm flex items-center gap-2 cursor-pointer whitespace-nowrap"
-              >
-                <Play className="w-4 h-4 fill-current" />
-                <span>Start Real Classroom Show</span>
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-    </main>
+        )}
+      </main>
+    </div>
   );
 };

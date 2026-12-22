@@ -30,7 +30,7 @@ import {
   Users,
   LayoutGrid,
   Disc,
-  Sliders,
+  Play,
 } from 'lucide-react';
 
 interface CreatePanelProps {
@@ -42,23 +42,15 @@ interface CreatePanelProps {
 
 type StudioTab = 'show' | 'teams' | 'puzzles' | 'wheel';
 
-/**
- * Dark-navy studio surfaces shared by the whole Create Game Studio, mirroring
- * the mobile-native game-show look of the teacher remote.
- */
-const STUDIO_CARD =
-  'rounded-2xl bg-slate-900/95 border border-slate-800 shadow-lg shadow-slate-950/50';
-const STUDIO_CARD_GOLD =
-  'rounded-2xl bg-slate-900/90 border border-amber-400/25 shadow-lg shadow-slate-950/50';
-const STUDIO_TILE = 'rounded-xl bg-slate-950/75 border border-slate-800';
-const STUDIO_INPUT =
-  'min-h-[44px] rounded-xl bg-slate-950 border border-slate-700 text-base text-white placeholder:text-slate-500 focus:outline-none focus:border-amber-400';
-const STUDIO_LABEL =
-  'block text-[11px] font-bold uppercase tracking-wider text-slate-400';
+const SURFACE_PANEL =
+  'rounded-2xl bg-slate-900/90 border border-slate-800/90 shadow-xl shadow-slate-950/50';
+const INPUT_FIELD =
+  'min-h-[44px] rounded-xl bg-slate-950 border border-slate-700/90 text-base text-white placeholder:text-slate-500 focus:outline-none focus:border-amber-400 focus:ring-2 focus:ring-amber-400/20 transition-colors';
+const FIELD_LABEL = 'block text-xs font-semibold text-slate-300';
 const TOUCH_PRESS =
-  'select-none touch-manipulation active:scale-[0.97] transition-transform duration-100';
+  'select-none touch-manipulation active:scale-[0.97] transition-all duration-150';
 const TOUCH_PRESS_SOFT =
-  'select-none touch-manipulation active:scale-[0.96] transition-transform duration-100';
+  'select-none touch-manipulation active:scale-[0.96] transition-all duration-150';
 
 const WEDGE_TYPE_OPTIONS: { value: WedgeType; label: string }[] = [
   { value: 'POINTS', label: 'Points' },
@@ -141,7 +133,13 @@ const WheelPreviewSvg: React.FC<{ wedges: WheelWedgeConfig[] }> = ({ wedges }) =
       const isLightText = getHexLuminance(textFill) > 145;
       const strokeFill = isLightText ? '#0F172A' : '#FFFFFF';
       const fontSize =
-        wedge.label.length > 9 ? 10 : wedge.label.length > 6 ? 12 : wedge.label.length > 4 ? 14 : 16;
+        wedge.label.length > 9
+          ? 10
+          : wedge.label.length > 6
+          ? 12
+          : wedge.label.length > 4
+          ? 14
+          : 16;
 
       return {
         id: wedge.id,
@@ -174,14 +172,11 @@ const WheelPreviewSvg: React.FC<{ wedges: WheelWedgeConfig[] }> = ({ wedges }) =
   return (
     <svg
       viewBox="0 0 360 360"
-      className="w-full max-w-[320px] mx-auto drop-shadow-[0_0_24px_rgba(250,204,21,0.22)] select-none"
+      className="w-full max-w-[310px] mx-auto drop-shadow-[0_0_28px_rgba(250,204,21,0.22)] select-none"
       role="img"
       aria-label={`Live preview of ${wedges.length}-slice classroom wheel`}
     >
-      {/* Studio halo that separates the gold bezel from the dark card */}
-      <circle cx={cx} cy={cy} r={radius + 32} fill="#FACC15" opacity={0.06} />
-
-      {/* Outer studio bezel with glowing game-show gold rim */}
+      <circle cx={cx} cy={cy} r={radius + 30} fill="#FACC15" opacity={0.07} />
       <circle
         cx={cx}
         cy={cy}
@@ -196,8 +191,8 @@ const WheelPreviewSvg: React.FC<{ wedges: WheelWedgeConfig[] }> = ({ wedges }) =
         r={radius + 26}
         fill="none"
         stroke="#FDE68A"
-        strokeOpacity={0.35}
-        strokeWidth={2}
+        strokeOpacity={0.3}
+        strokeWidth={1.5}
       />
       {bulbs.map((b) => (
         <circle
@@ -209,7 +204,6 @@ const WheelPreviewSvg: React.FC<{ wedges: WheelWedgeConfig[] }> = ({ wedges }) =
         />
       ))}
 
-      {/* Colored wheel wedges */}
       {slices.map((s) => (
         <g key={s.id}>
           <path d={s.path} fill={s.fill} stroke="#FFFFFF" strokeWidth={2.5} />
@@ -232,7 +226,6 @@ const WheelPreviewSvg: React.FC<{ wedges: WheelWedgeConfig[] }> = ({ wedges }) =
         </g>
       ))}
 
-      {/* Outer pegs */}
       {slices.map((s) => (
         <circle
           key={`peg-${s.id}`}
@@ -245,7 +238,6 @@ const WheelPreviewSvg: React.FC<{ wedges: WheelWedgeConfig[] }> = ({ wedges }) =
         />
       ))}
 
-      {/* Center Spin Hub */}
       <circle cx={cx} cy={cy} r={34} fill="#FACC15" stroke="#FFFFFF" strokeWidth={4} />
       <text
         x={cx}
@@ -260,7 +252,6 @@ const WheelPreviewSvg: React.FC<{ wedges: WheelWedgeConfig[] }> = ({ wedges }) =
         SPIN!
       </text>
 
-      {/* Top Clapper Pointer */}
       <polygon
         points={`${cx - 13},10 ${cx + 13},10 ${cx},42`}
         fill="#EF4444"
@@ -444,7 +435,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({
     {
       id: 'teams',
       label: 'Teams & Rules',
-      meta: `${pack.teams.length} teams · ${pack.freeVowels ? 'Free vowels' : `-${pack.vowelCost} pts`}`,
+      meta: `${pack.teams.length} teams · ${pack.freeVowels ? 'Free vowels' : `${pack.vowelCost} pts`}`,
       icon: <Users className="w-4 h-4" />,
     },
     {
@@ -462,243 +453,267 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({
   ];
 
   return (
-    <main className="mx-auto w-full max-w-[1220px] px-3 sm:px-6 pt-4 sm:pt-6 space-y-4 sm:space-y-5 pb-[max(2rem,env(safe-area-inset-bottom))]">
-      {/* Compact Studio Header & JSON File Actions */}
-      <section
-        className={`${STUDIO_CARD_GOLD} p-4 sm:p-6 flex flex-col md:flex-row md:items-center justify-between gap-4`}
-      >
-        <div className="min-w-0 space-y-1.5">
-          <span className="inline-flex items-center gap-1.5 rounded-full bg-amber-400/15 border border-amber-400/40 px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wider text-amber-300">
-            <Sparkles className="w-3 h-3" />
-            <span>Game Studio</span>
-          </span>
-          <h1 className="font-display font-bold text-2xl sm:text-3xl text-white tracking-tight">
-            Teacher Game Studio
-          </h1>
-          <p className="text-sm text-slate-400">
-            Design your classroom TV show and export a{' '}
-            <span className="font-mono font-bold text-amber-300">.json</span> pack to reuse
-            anytime.
-          </p>
-        </div>
+    <div className="relative flex-1 overflow-x-hidden">
+      {/* Subtle TV Studio Ambient Spotlights matching Main Menu */}
+      <div aria-hidden="true" className="pointer-events-none absolute inset-0 overflow-hidden">
+        <div className="absolute -left-28 -top-24 h-72 w-72 rounded-full bg-amber-400/8 blur-3xl" />
+        <div className="absolute right-0 top-20 h-64 w-64 rounded-full bg-indigo-500/10 blur-3xl" />
+      </div>
 
-        <div className="flex flex-wrap items-center gap-2.5 shrink-0">
-          <input
-            ref={fileInputRef}
-            type="file"
-            accept=".json,application/json"
-            onChange={handleImportJson}
-            className="hidden"
-          />
-          <button
-            type="button"
-            onClick={() => fileInputRef.current?.click()}
-            className={`min-h-[44px] px-4 rounded-xl bg-slate-800 border border-slate-700 hover:bg-slate-700 text-slate-100 font-semibold text-sm flex items-center gap-2 whitespace-nowrap cursor-pointer ${TOUCH_PRESS}`}
-          >
-            <Upload className="w-4 h-4 text-amber-400" />
-            <span>Open .json</span>
-          </button>
+      <main className="relative z-10 mx-auto w-full max-w-[1200px] px-4 sm:px-6 pt-6 sm:pt-8 space-y-6 pb-[max(2.5rem,env(safe-area-inset-bottom))]">
+        {/* Studio Header: Clean Hierarchy, 1 Focal Primary CTA */}
+        <section className="flex flex-col lg:flex-row lg:items-end justify-between gap-5 pb-5 border-b border-slate-800/90">
+          <div className="min-w-0 space-y-1.5">
+            <h1 className="font-display font-bold text-2xl sm:text-3xl text-white tracking-tight text-balance">
+              Create Game Studio
+            </h1>
+            <p className="text-sm text-slate-400 flex flex-wrap items-center gap-x-2 gap-y-1">
+              <span className="font-semibold text-slate-200 truncate max-w-[260px]">
+                {pack.title || 'Untitled Show'}
+              </span>
+              <span aria-hidden="true" className="text-slate-600">
+                ·
+              </span>
+              <span className="tabular-nums">
+                {pack.puzzles.length} {pack.puzzles.length === 1 ? 'puzzle' : 'puzzles'}
+              </span>
+              <span aria-hidden="true" className="text-slate-600">
+                ·
+              </span>
+              <span className="tabular-nums">
+                {pack.teams.length} {pack.teams.length === 1 ? 'team' : 'teams'}
+              </span>
+              <span aria-hidden="true" className="text-slate-600">
+                ·
+              </span>
+              <span>{STAGE_THEMES[pack.theme].name}</span>
+            </p>
+          </div>
 
-          <button
-            type="button"
-            onClick={handleExportJson}
-            className={`min-h-[44px] px-4 rounded-xl bg-indigo-600 border border-indigo-400/70 hover:bg-indigo-500 text-white font-semibold text-sm flex items-center gap-2 whitespace-nowrap cursor-pointer ${TOUCH_PRESS}`}
-          >
-            <Download className="w-4 h-4" />
-            <span>Save .json</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={handleSaveToApp}
-            className="min-h-[44px] px-4 rounded-xl bg-emerald-600 hover:bg-emerald-500 border border-emerald-400/70 text-white font-semibold text-sm flex items-center gap-2 whitespace-nowrap cursor-pointer select-none touch-manipulation active:scale-[0.97] transition-transform duration-100 shadow-md shadow-emerald-950/50"
-          >
-            <BookmarkCheck className="w-4 h-4" />
-            <span>Save to App</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => onPlayPack(pack)}
-            className={`min-h-[44px] px-4 rounded-xl bg-amber-400 border-2 border-amber-200 hover:bg-amber-300 text-slate-950 font-display font-bold text-sm whitespace-nowrap cursor-pointer shadow-lg shadow-amber-500/20 ${TOUCH_PRESS}`}
-          >
-            Launch Show
-          </button>
-        </div>
-      </section>
-
-      {notice && (
-        <div
-          role="status"
-          className={`rounded-2xl px-4 py-3 text-sm font-semibold flex items-center gap-2.5 border shadow-lg shadow-slate-950/50 ${
-            notice.type === 'success'
-              ? 'bg-emerald-950/90 border-emerald-500/60 text-emerald-200'
-              : 'bg-rose-950/90 border-rose-500/60 text-rose-200'
-          }`}
-        >
-          {notice.type === 'success' ? (
-            <Check className="w-4 h-4 text-emerald-400 shrink-0" />
-          ) : (
-            <AlertCircle className="w-4 h-4 text-rose-400 shrink-0" />
-          )}
-          <span className="leading-snug">{notice.text}</span>
-        </div>
-      )}
-
-      {/* Workspace Tab Navigation */}
-      <nav aria-label="Game Studio Sections" className="grid grid-cols-2 lg:grid-cols-4 gap-2.5">
-        {tabs.map((tab) => {
-          const isSelected = activeTab === tab.id;
-          return (
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept=".json,application/json"
+              onChange={handleImportJson}
+              className="hidden"
+            />
             <button
-              key={tab.id}
               type="button"
-              onClick={() => setActiveTab(tab.id)}
-              className={`text-left min-h-[44px] p-3 rounded-2xl border-2 cursor-pointer flex items-start gap-2.5 ${TOUCH_PRESS} ${
-                isSelected
-                  ? 'bg-amber-400/15 border-amber-400 text-amber-200 shadow-lg shadow-amber-500/10'
-                  : 'bg-slate-900/90 border-slate-800 text-slate-300 hover:border-amber-400/40 hover:text-white'
-              }`}
+              onClick={() => fileInputRef.current?.click()}
+              className={`min-h-[44px] px-3.5 rounded-xl bg-slate-900 border border-slate-700/90 hover:bg-slate-800 hover:border-slate-600 text-slate-200 font-semibold text-sm flex items-center gap-2 whitespace-nowrap cursor-pointer ${TOUCH_PRESS}`}
             >
-              <span
-                className={`mt-0.5 p-1.5 rounded-lg shrink-0 ${
-                  isSelected ? 'bg-amber-400 text-slate-950' : 'bg-slate-800 text-slate-400'
+              <Upload className="w-4 h-4 text-slate-400" />
+              <span>Open .json</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={handleExportJson}
+              className={`min-h-[44px] px-3.5 rounded-xl bg-slate-900 border border-slate-700/90 hover:bg-slate-800 hover:border-slate-600 text-slate-200 font-semibold text-sm flex items-center gap-2 whitespace-nowrap cursor-pointer ${TOUCH_PRESS}`}
+            >
+              <Download className="w-4 h-4 text-sky-400" />
+              <span>Save .json</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={handleSaveToApp}
+              className={`min-h-[44px] px-3.5 rounded-xl bg-slate-900 border border-emerald-500/40 hover:bg-emerald-950/60 hover:border-emerald-400/60 text-emerald-200 font-semibold text-sm flex items-center gap-2 whitespace-nowrap cursor-pointer ${TOUCH_PRESS}`}
+            >
+              <BookmarkCheck className="w-4 h-4 text-emerald-400" />
+              <span>Save to App</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => onPlayPack(pack)}
+              className={`min-h-[44px] px-5 rounded-xl bg-gradient-to-b from-amber-300 to-amber-400 hover:from-amber-200 hover:to-amber-300 text-slate-950 font-display font-bold text-sm flex items-center gap-2 whitespace-nowrap cursor-pointer shadow-[0_0_22px_rgba(250,204,21,0.28)] ${TOUCH_PRESS}`}
+            >
+              <Play className="w-4 h-4 fill-current" />
+              <span>Launch Show</span>
+            </button>
+          </div>
+        </section>
+
+        {notice && (
+          <div
+            role="status"
+            className={`rounded-xl px-4 py-3 text-sm font-medium flex items-center gap-2.5 border ${
+              notice.type === 'success'
+                ? 'bg-emerald-950/85 border-emerald-500/50 text-emerald-200'
+                : 'bg-rose-950/85 border-rose-500/50 text-rose-200'
+            }`}
+          >
+            {notice.type === 'success' ? (
+              <Check className="w-4 h-4 text-emerald-400 shrink-0" />
+            ) : (
+              <AlertCircle className="w-4 h-4 text-rose-400 shrink-0" />
+            )}
+            <span>{notice.text}</span>
+          </div>
+        )}
+
+        {/* Unified Segmented Studio Deck */}
+        <nav
+          aria-label="Game Studio Sections"
+          className="grid grid-cols-2 lg:grid-cols-4 gap-1.5 p-1.5 rounded-2xl bg-slate-900/90 border border-slate-800/90"
+        >
+          {tabs.map((tab) => {
+            const isSelected = activeTab === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => setActiveTab(tab.id)}
+                className={`text-left min-h-[48px] px-3.5 py-2.5 rounded-xl cursor-pointer flex items-center gap-3 ${TOUCH_PRESS} ${
+                  isSelected
+                    ? 'bg-amber-400/15 text-amber-200 ring-1 ring-amber-400/55 shadow-sm'
+                    : 'text-slate-400 hover:bg-slate-800/70 hover:text-slate-100'
                 }`}
               >
-                {tab.icon}
-              </span>
-              <span className="min-w-0">
-                <span className="block font-display font-bold text-sm leading-tight truncate">
-                  {tab.label}
-                </span>
                 <span
-                  className={`block text-[11px] mt-0.5 truncate ${
-                    isSelected ? 'text-amber-300/80' : 'text-slate-500'
+                  className={`h-8 w-8 rounded-lg flex items-center justify-center shrink-0 ${
+                    isSelected ? 'bg-amber-400 text-slate-950' : 'bg-slate-800 text-slate-400'
                   }`}
                 >
-                  {tab.meta}
+                  {tab.icon}
                 </span>
-              </span>
-            </button>
-          );
-        })}
-      </nav>
+                <span className="min-w-0">
+                  <span className="block font-display font-bold text-sm leading-tight truncate">
+                    {tab.label}
+                  </span>
+                  <span
+                    className={`block text-xs mt-0.5 truncate ${
+                      isSelected ? 'text-amber-300/85' : 'text-slate-500'
+                    }`}
+                  >
+                    {tab.meta}
+                  </span>
+                </span>
+              </button>
+            );
+          })}
+        </nav>
 
-      {/* TAB 1: SHOW & THEME */}
-      {activeTab === 'show' && (
-        <div className="space-y-4 sm:space-y-5">
-          {/* Starter Classroom Packs */}
-          <section className={`${STUDIO_CARD} p-4 sm:p-6 space-y-3.5`}>
-            <div className="flex flex-wrap items-baseline justify-between gap-2">
-              <h2 className="font-display font-bold text-lg text-white">
-                Quick-Start Classroom Packs
-              </h2>
-              <span className="text-xs text-slate-400">
-                Pre-fills puzzles, teams, theme, and wheel in one click
-              </span>
-            </div>
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5">
-              {SAMPLE_PACKS.map((sample) => (
-                <button
-                  key={sample.id}
-                  type="button"
-                  onClick={() => {
-                    onChangePack(sample.pack);
-                    showTempNotice('success', `Loaded starter pack "${sample.pack.title}".`);
-                  }}
-                  className={`text-left min-h-[44px] p-3.5 rounded-xl bg-slate-950/75 border border-slate-800 hover:border-amber-400/60 hover:bg-amber-400/10 text-slate-200 hover:text-white cursor-pointer ${TOUCH_PRESS}`}
-                >
-                  <p className="font-display font-bold text-sm text-white">{sample.label}</p>
-                  <p className="text-xs text-slate-400 mt-1">
-                    {sample.pack.puzzles.length} puzzles · {sample.pack.teams.length} teams ·{' '}
-                    {STAGE_THEMES[sample.pack.theme].name}
+        {/* TAB 1: SHOW & THEME */}
+        {activeTab === 'show' && (
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+            {/* Left Column: Show Identity, Age Level & Quick-Start Packs */}
+            <section className={`lg:col-span-5 ${SURFACE_PANEL} p-5 sm:p-6 space-y-6`}>
+              <div className="space-y-4">
+                <div>
+                  <h2 className="font-display font-bold text-lg text-white">Show Details</h2>
+                  <p className="text-xs text-slate-400 mt-0.5">
+                    Set the marquee title and classroom difficulty preset.
                   </p>
-                </button>
-              ))}
-            </div>
-          </section>
+                </div>
 
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 sm:gap-5 items-start">
-            {/* Show Title & Age Level */}
-            <section className={`lg:col-span-5 ${STUDIO_CARD} p-4 sm:p-6 space-y-5`}>
-              <h2 className="font-display font-bold text-lg text-white">
-                Show Title &amp; Grade Level
-              </h2>
+                <div className="space-y-1.5">
+                  <label htmlFor="pack-title" className={FIELD_LABEL}>
+                    TV Marquee Title
+                  </label>
+                  <input
+                    id="pack-title"
+                    type="text"
+                    value={pack.title}
+                    onChange={(e) => onChangePack({ ...pack, title: e.target.value })}
+                    maxLength={48}
+                    placeholder="e.g., Grade 1 Phonics & Animals Show"
+                    className={`w-full px-3.5 ${INPUT_FIELD}`}
+                  />
+                </div>
 
-              <div className="space-y-1.5">
-                <label htmlFor="pack-title" className={STUDIO_LABEL}>
-                  TV Marquee Title
-                </label>
-                <input
-                  id="pack-title"
-                  type="text"
-                  value={pack.title}
-                  onChange={(e) => onChangePack({ ...pack, title: e.target.value })}
-                  maxLength={48}
-                  placeholder="e.g., Grade 1 Phonics & Animals Show"
-                  className={`w-full px-3.5 ${STUDIO_INPUT}`}
-                />
-              </div>
-
-              <div className="space-y-2.5">
-                <span className={STUDIO_LABEL}>Age Level Preset</span>
                 <div className="space-y-2">
-                  {[
-                    {
-                      id: 'preschool' as const,
-                      label: 'Preschool (Ages 3–5)',
-                      desc: 'Auto-reveals the first letter & shows clues for early readers.',
-                    },
-                    {
-                      id: 'early-elementary' as const,
-                      label: 'Grades 1–2 (Ages 6–8)',
-                      desc: 'Balanced classroom pace with clues enabled by default.',
-                    },
-                    {
-                      id: 'elementary' as const,
-                      label: 'Grades 3–5 (Ages 8–11)',
-                      desc: 'Classic TV game-show rules with full puzzle discovery.',
-                    },
-                  ].map((opt) => {
-                    const active = pack.ageLevel === opt.id;
-                    return (
-                      <button
-                        key={opt.id}
-                        type="button"
-                        onClick={() => updateAgePreset(opt.id)}
-                        className={`w-full text-left min-h-[44px] p-3 rounded-xl border cursor-pointer ${TOUCH_PRESS} ${
-                          active
-                            ? 'bg-amber-400/15 border-amber-400 text-amber-200'
-                            : 'bg-slate-950/75 border-slate-800 hover:border-slate-600 text-slate-200'
-                        }`}
-                      >
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="font-semibold text-sm">{opt.label}</span>
-                          {active && <Check className="w-4 h-4 text-amber-300 shrink-0" />}
-                        </div>
-                        <p
-                          className={`text-xs mt-0.5 ${
-                            active ? 'text-amber-200/80' : 'text-slate-400'
+                  <span className={FIELD_LABEL}>Age Level Preset</span>
+                  <div className="space-y-2">
+                    {[
+                      {
+                        id: 'preschool' as const,
+                        label: 'Preschool (Ages 3–5)',
+                        desc: 'Auto-reveals the first letter & shows clues for early readers.',
+                      },
+                      {
+                        id: 'early-elementary' as const,
+                        label: 'Grades 1–2 (Ages 6–8)',
+                        desc: 'Balanced classroom pace with clues enabled by default.',
+                      },
+                      {
+                        id: 'elementary' as const,
+                        label: 'Grades 3–5 (Ages 8–11)',
+                        desc: 'Classic TV game-show rules with full puzzle discovery.',
+                      },
+                    ].map((opt) => {
+                      const active = pack.ageLevel === opt.id;
+                      return (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() => updateAgePreset(opt.id)}
+                          className={`w-full text-left min-h-[44px] px-3.5 py-2.5 rounded-xl border cursor-pointer ${TOUCH_PRESS} ${
+                            active
+                              ? 'bg-amber-400/12 border-amber-400/80 text-amber-100'
+                              : 'bg-slate-950/60 border-slate-800 hover:border-slate-700 text-slate-200'
                           }`}
                         >
-                          {opt.desc}
-                        </p>
-                      </button>
-                    );
-                  })}
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="font-semibold text-sm">{opt.label}</span>
+                            {active && <Check className="w-4 h-4 text-amber-300 shrink-0" />}
+                          </div>
+                          <p className="text-xs text-slate-400 mt-0.5">{opt.desc}</p>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              </div>
+
+              {/* Quick-Start Classroom Packs (clean hairline section, zero nested boxes) */}
+              <div className="pt-5 border-t border-slate-800/90 space-y-3">
+                <div>
+                  <h3 className="font-display font-bold text-base text-white">
+                    Quick-Start Classroom Packs
+                  </h3>
+                  <p className="text-xs text-slate-400 mt-0.5">
+                    Load a complete starter set of puzzles, teams, and wheel slices.
+                  </p>
+                </div>
+                <div className="space-y-2">
+                  {SAMPLE_PACKS.map((sample) => (
+                    <button
+                      key={sample.id}
+                      type="button"
+                      onClick={() => {
+                        onChangePack(sample.pack);
+                        showTempNotice('success', `Loaded starter pack "${sample.pack.title}".`);
+                      }}
+                      className={`w-full text-left min-h-[44px] px-3.5 py-2.5 rounded-xl bg-slate-950/70 border border-slate-800 hover:border-amber-400/50 hover:bg-slate-800/60 cursor-pointer flex items-center justify-between gap-3 ${TOUCH_PRESS}`}
+                    >
+                      <span className="min-w-0">
+                        <span className="block font-display font-bold text-sm text-white truncate">
+                          {sample.label}
+                        </span>
+                        <span className="block text-xs text-slate-400 mt-0.5">
+                          {sample.pack.puzzles.length} puzzles · {sample.pack.teams.length} teams ·{' '}
+                          {STAGE_THEMES[sample.pack.theme].name}
+                        </span>
+                      </span>
+                      <span className="text-xs font-semibold text-amber-300 shrink-0">Load</span>
+                    </button>
+                  ))}
                 </div>
               </div>
             </section>
 
-            {/* TV Stage Theme Picker */}
-            <section className={`lg:col-span-7 ${STUDIO_CARD} p-4 sm:p-6 space-y-4`}>
+            {/* Right Column: Visual TV Stage Theme Showcase */}
+            <section className={`lg:col-span-7 ${SURFACE_PANEL} p-5 sm:p-6 space-y-4`}>
               <div>
-                <h2 className="font-display font-bold text-lg text-white">TV Stage Theme</h2>
+                <h2 className="font-display font-bold text-lg text-white">TV Stage Backdrop</h2>
                 <p className="text-xs text-slate-400 mt-0.5">
-                  Choose the illustrated TV game-show studio backdrop shown to students.
+                  Select the illustrated game-show studio displayed on the classroom TV.
                 </p>
               </div>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 {(Object.keys(STAGE_THEMES) as StageThemeId[]).map((themeId) => {
                   const theme = STAGE_THEMES[themeId];
                   const selected = pack.theme === themeId;
@@ -707,10 +722,10 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({
                       key={themeId}
                       type="button"
                       onClick={() => onChangePack({ ...pack, theme: themeId })}
-                      className={`group rounded-2xl overflow-hidden border-2 text-left cursor-pointer ${TOUCH_PRESS} ${
+                      className={`group relative rounded-2xl overflow-hidden border-2 text-left cursor-pointer bg-slate-950 ${TOUCH_PRESS} ${
                         selected
-                          ? 'border-amber-400 ring-2 ring-amber-400/30 bg-slate-900'
-                          : 'border-slate-800 hover:border-amber-400/40 bg-slate-900/70'
+                          ? 'border-amber-400 shadow-[0_0_24px_rgba(250,204,21,0.2)]'
+                          : 'border-slate-800 hover:border-slate-600'
                       }`}
                     >
                       <div className="aspect-video w-full bg-slate-950 overflow-hidden relative">
@@ -718,25 +733,22 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({
                           src={theme.imageUrl}
                           alt={`${theme.name} stage preview`}
                           referrerPolicy="no-referrer"
-                          className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-200"
+                          className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
                         />
+                        <div className="absolute inset-0 bg-gradient-to-t from-slate-950 via-slate-950/35 to-transparent" />
                         {selected && (
-                          <span className="absolute top-2.5 right-2.5 h-7 w-7 rounded-full bg-amber-400 text-slate-950 flex items-center justify-center shadow-lg shadow-slate-950/50">
-                            <Check className="w-4 h-4" />
+                          <span className="absolute top-3 right-3 h-7 w-7 rounded-full bg-amber-400 text-slate-950 flex items-center justify-center shadow-md">
+                            <Check className="w-4 h-4 stroke-[3]" />
                           </span>
                         )}
-                      </div>
-                      <div
-                        className={`p-3 ${
-                          selected ? 'bg-amber-400/10' : 'bg-slate-950/75'
-                        }`}
-                      >
-                        <p className="font-display font-bold text-sm text-white">
-                          {theme.name}
-                        </p>
-                        <p className="text-xs text-slate-400 line-clamp-1 mt-0.5">
-                          {theme.tagline}
-                        </p>
+                        <div className="absolute bottom-0 inset-x-0 p-3.5">
+                          <p className="font-display font-bold text-base text-white leading-tight">
+                            {theme.name}
+                          </p>
+                          <p className="text-xs text-slate-300 line-clamp-1 mt-0.5">
+                            {theme.tagline}
+                          </p>
+                        </div>
                       </div>
                     </button>
                   );
@@ -744,84 +756,101 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({
               </div>
             </section>
           </div>
-        </div>
-      )}
+        )}
 
-      {/* TAB 2: TEAMS & RULES */}
-      {activeTab === 'teams' && (
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 sm:gap-5 items-start">
-          {/* Teams Editor */}
-          <section className={`lg:col-span-7 ${STUDIO_CARD} p-4 sm:p-6 space-y-4`}>
-            <div className="flex items-start justify-between gap-3">
-              <div className="min-w-0">
-                <h2 className="font-display font-bold text-lg text-white">
-                  Classroom Teams ({pack.teams.length}/4)
-                </h2>
-                <p className="text-xs text-slate-400">
-                  Each team gets a colorful animated podium along the bottom of the TV stage.
-                </p>
+        {/* TAB 2: TEAMS & RULES */}
+        {activeTab === 'teams' && (
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+            {/* Teams Editor + Live Mini Podium Preview */}
+            <section className={`lg:col-span-7 ${SURFACE_PANEL} p-5 sm:p-6 space-y-5`}>
+              <div className="flex items-start justify-between gap-3">
+                <div className="min-w-0">
+                  <h2 className="font-display font-bold text-lg text-white">
+                    Classroom Teams ({pack.teams.length}/4)
+                  </h2>
+                  <p className="text-xs text-slate-400 mt-0.5">
+                    Each team appears as an animated scoreboard podium on the TV stage.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  disabled={pack.teams.length >= 4}
+                  onClick={addTeam}
+                  className={`shrink-0 min-h-[44px] px-4 rounded-xl bg-amber-400 hover:bg-amber-300 disabled:opacity-40 text-slate-950 text-sm font-display font-bold flex items-center gap-1.5 whitespace-nowrap cursor-pointer ${TOUCH_PRESS}`}
+                >
+                  <Plus className="w-4 h-4" />
+                  <span>Add Team</span>
+                </button>
               </div>
-              <button
-                type="button"
-                disabled={pack.teams.length >= 4}
-                onClick={addTeam}
-                className={`shrink-0 min-h-[44px] px-3.5 rounded-xl bg-amber-400 border-2 border-amber-200 hover:bg-amber-300 disabled:opacity-40 disabled:active:scale-100 text-slate-950 text-xs font-bold flex items-center gap-1.5 whitespace-nowrap cursor-pointer ${TOUCH_PRESS}`}
-              >
-                <Plus className="w-4 h-4" />
-                <span>Add Team</span>
-              </button>
-            </div>
 
-            <div className="space-y-2.5">
-              {pack.teams.map((team, idx) => (
-                <div key={team.id} className={`${STUDIO_TILE} p-3 space-y-3`}>
-                  <div className="flex items-center gap-2.5 min-w-0">
-                    <input
-                      type="color"
-                      aria-label={`Color for ${team.name}`}
-                      value={team.color}
-                      onChange={(e) =>
-                        onChangePack({
-                          ...pack,
-                          teams: pack.teams.map((t) =>
-                            t.id === team.id ? { ...t, color: e.target.value } : t
-                          ),
-                        })
-                      }
-                      className="h-11 w-11 rounded-xl border border-slate-700 bg-slate-950 cursor-pointer shrink-0 p-0.5"
-                    />
-                    <input
-                      type="text"
-                      value={team.name}
-                      maxLength={20}
-                      onChange={(e) =>
-                        onChangePack({
-                          ...pack,
-                          teams: pack.teams.map((t) =>
-                            t.id === team.id ? { ...t, name: e.target.value } : t
-                          ),
-                        })
-                      }
-                      placeholder={`Team ${idx + 1}`}
-                      className={`flex-1 min-w-0 px-3 font-semibold ${STUDIO_INPUT}`}
-                    />
-                    <button
-                      type="button"
-                      disabled={pack.teams.length <= 1}
-                      onClick={() => removeTeam(team.id)}
-                      aria-label={`Remove ${team.name}`}
-                      className={`h-11 w-11 rounded-xl border border-slate-700 bg-slate-800 hover:bg-rose-950/60 hover:border-rose-500/60 hover:text-rose-300 disabled:opacity-30 flex items-center justify-center text-slate-300 cursor-pointer shrink-0 ${TOUCH_PRESS_SOFT}`}
-                    >
-                      <Trash2 className="w-4 h-4" />
-                    </button>
+              {/* Mini TV Podium Preview Strip */}
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 p-3 rounded-xl bg-slate-950/90 border border-slate-800/80">
+                {pack.teams.map((team, idx) => (
+                  <div
+                    key={`preview-${team.id}`}
+                    className="rounded-lg bg-slate-900 border border-slate-800 overflow-hidden text-center"
+                  >
+                    <svg viewBox="0 0 100 8" className="w-full h-2 block" preserveAspectRatio="none">
+                      <rect x="0" y="0" width="100" height="8" fill={team.color} />
+                    </svg>
+                    <div className="px-2 py-2">
+                      <p className="font-display font-bold text-xs text-white truncate">
+                        {team.name || `Team ${idx + 1}`}
+                      </p>
+                      <p className="font-mono text-[11px] font-bold text-amber-300 tabular-nums mt-0.5">
+                        0 pts
+                      </p>
+                    </div>
                   </div>
+                ))}
+              </div>
 
-                  {/* Quick Team Color Swatches */}
-                  <div className="space-y-1">
-                    <span className="block text-[11px] font-bold uppercase tracking-wider text-slate-500">
-                      Quick colors
-                    </span>
-                    <div className="grid grid-cols-4 sm:grid-cols-8 gap-1 justify-items-center">
+              <div className="divide-y divide-slate-800/80">
+                {pack.teams.map((team, idx) => (
+                  <div key={team.id} className="py-4 first:pt-1 last:pb-0 space-y-3">
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <input
+                        type="color"
+                        aria-label={`Color for ${team.name}`}
+                        value={team.color}
+                        onChange={(e) =>
+                          onChangePack({
+                            ...pack,
+                            teams: pack.teams.map((t) =>
+                              t.id === team.id ? { ...t, color: e.target.value } : t
+                            ),
+                          })
+                        }
+                        className="h-11 w-11 rounded-xl border border-slate-700 bg-slate-950 cursor-pointer shrink-0 p-1"
+                      />
+                      <input
+                        type="text"
+                        value={team.name}
+                        maxLength={20}
+                        onChange={(e) =>
+                          onChangePack({
+                            ...pack,
+                            teams: pack.teams.map((t) =>
+                              t.id === team.id ? { ...t, name: e.target.value } : t
+                            ),
+                          })
+                        }
+                        placeholder={`Team ${idx + 1}`}
+                        className={`flex-1 min-w-0 px-3.5 font-semibold ${INPUT_FIELD}`}
+                      />
+                      <button
+                        type="button"
+                        disabled={pack.teams.length <= 1}
+                        onClick={() => removeTeam(team.id)}
+                        aria-label={`Remove ${team.name}`}
+                        className={`h-11 w-11 rounded-xl border border-slate-800 bg-slate-950 hover:bg-rose-950/60 hover:border-rose-500/60 hover:text-rose-300 disabled:opacity-30 flex items-center justify-center text-slate-400 cursor-pointer shrink-0 ${TOUCH_PRESS_SOFT}`}
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
+                    </div>
+
+                    <div className="flex items-center gap-2 flex-wrap pl-1">
+                      <span className="text-xs text-slate-500 mr-1">Color:</span>
                       {TEAM_COLOR_SWATCHES.map((swatch) => {
                         const isCurrent = team.color.toLowerCase() === swatch.toLowerCase();
                         return (
@@ -837,13 +866,13 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({
                                 ),
                               })
                             }
-                            className={`h-11 w-11 rounded-full flex items-center justify-center cursor-pointer ${TOUCH_PRESS_SOFT} ${
+                            className={`h-8 w-8 rounded-full flex items-center justify-center cursor-pointer ${TOUCH_PRESS_SOFT} ${
                               isCurrent
-                                ? 'ring-2 ring-amber-400 ring-offset-2 ring-offset-slate-950'
-                                : ''
+                                ? 'ring-2 ring-amber-400 ring-offset-2 ring-offset-slate-900'
+                                : 'opacity-80 hover:opacity-100'
                             }`}
                           >
-                            <svg viewBox="0 0 24 24" className="w-8 h-8" aria-hidden="true">
+                            <svg viewBox="0 0 24 24" className="w-6 h-6" aria-hidden="true">
                               <circle cx="12" cy="12" r="11" fill={swatch} />
                             </svg>
                           </button>
@@ -851,427 +880,453 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({
                       })}
                     </div>
                   </div>
-                </div>
-              ))}
-            </div>
-          </section>
+                ))}
+              </div>
+            </section>
 
-          {/* Classroom Rules */}
-          <section className={`lg:col-span-5 ${STUDIO_CARD} p-4 sm:p-6 space-y-4`}>
-            <div className="flex items-center gap-2">
-              <Sliders className="w-4 h-4 text-amber-400" />
-              <h2 className="font-display font-bold text-lg text-white">Classroom Rules</h2>
-            </div>
-
-            <div className="space-y-3">
-              <div className={`${STUDIO_TILE} p-3.5 space-y-3`}>
-                <label className={`flex items-start gap-3 cursor-pointer min-h-[44px] ${TOUCH_PRESS_SOFT}`}>
-                  <input
-                    type="checkbox"
-                    checked={!pack.freeVowels}
-                    onChange={(e) => {
-                      const paid = e.target.checked;
-                      onChangePack({
-                        ...pack,
-                        freeVowels: !paid,
-                        vowelCost: paid && pack.vowelCost <= 0 ? 150 : pack.vowelCost,
-                      });
-                    }}
-                    className="mt-1 h-4 w-4 rounded accent-amber-400 shrink-0"
-                  />
-                  <span className="text-sm text-slate-300">
-                    <strong className="block text-white">Paid Vowels (A, E, I, O, U)</strong>
-                    Teams spend points to buy vowels. Vowels automatically lock when a team does not
-                    have enough points.
-                  </span>
-                </label>
-
-                {!pack.freeVowels && (
-                  <div className="pl-7 flex flex-wrap items-center gap-2.5 pt-1">
-                    <label htmlFor="vowel-cost" className={STUDIO_LABEL}>
-                      Vowel Cost (pts)
-                    </label>
-                    <input
-                      id="vowel-cost"
-                      type="number"
-                      min={50}
-                      max={500}
-                      step={50}
-                      value={pack.vowelCost}
-                      onChange={(e) =>
-                        onChangePack({
-                          ...pack,
-                          vowelCost: Math.max(0, Number(e.target.value) || 0),
-                        })
-                      }
-                      className="w-24 px-3 font-mono font-bold tabular-nums bg-slate-950 border border-slate-700 text-base text-white focus:outline-none focus:border-amber-400 rounded-xl min-h-[44px]"
-                    />
-                  </div>
-                )}
+            {/* Classroom Rules with Tactile Toggle Switches */}
+            <section className={`lg:col-span-5 ${SURFACE_PANEL} p-5 sm:p-6 space-y-5`}>
+              <div>
+                <h2 className="font-display font-bold text-lg text-white">Game Rules</h2>
+                <p className="text-xs text-slate-400 mt-0.5">
+                  Adjust vowel pricing and reading helpers for your class.
+                </p>
               </div>
 
-              <label className={`flex items-start gap-3 p-3.5 rounded-xl bg-slate-950/75 border border-slate-800 cursor-pointer min-h-[44px] ${TOUCH_PRESS_SOFT}`}>
-                <input
-                  type="checkbox"
-                  checked={pack.autoRevealFirstLetter}
-                  onChange={(e) =>
-                    onChangePack({ ...pack, autoRevealFirstLetter: e.target.checked })
-                  }
-                  className="mt-1 h-4 w-4 rounded accent-amber-400 shrink-0"
-                />
-                <span className="text-sm text-slate-300">
-                  <strong className="block text-white">Auto-Reveal First Letter</strong>
-                  Opens the starting letter at the beginning of each round to help preschool &amp;
-                  early readers.
-                </span>
-              </label>
-
-              <label className={`flex items-start gap-3 p-3.5 rounded-xl bg-slate-950/75 border border-slate-800 cursor-pointer min-h-[44px] ${TOUCH_PRESS_SOFT}`}>
-                <input
-                  type="checkbox"
-                  checked={pack.showClueByDefault}
-                  onChange={(e) =>
-                    onChangePack({ ...pack, showClueByDefault: e.target.checked })
-                  }
-                  className="mt-1 h-4 w-4 rounded accent-amber-400 shrink-0"
-                />
-                <span className="text-sm text-slate-300">
-                  <strong className="block text-white">Show Teacher Clue on TV</strong>
-                  Displays the kid-friendly hint ribbon under the puzzle board automatically.
-                </span>
-              </label>
-            </div>
-          </section>
-        </div>
-      )}
-
-      {/* TAB 3: PUZZLE ROUNDS */}
-      {activeTab === 'puzzles' && (
-        <section className={`${STUDIO_CARD} p-4 sm:p-6 space-y-4`}>
-          <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center justify-between gap-3">
-            <div className="min-w-0">
-              <h2 className="font-display font-bold text-lg text-white">
-                Puzzle Rounds ({pack.puzzles.length})
-              </h2>
-              <p className="text-xs text-slate-400">
-                Keep phrases short (1–3 words) for preschool &amp; early elementary readers. Each
-                card previews how your phrase fits on the TV board.
-              </p>
-            </div>
-            <button
-              type="button"
-              onClick={addPuzzle}
-              className={`shrink-0 min-h-[44px] px-4 rounded-xl bg-amber-400 border-2 border-amber-200 hover:bg-amber-300 text-slate-950 text-sm font-bold flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer ${TOUCH_PRESS}`}
-            >
-              <Plus className="w-4 h-4" />
-              <span>Add Puzzle Round</span>
-            </button>
-          </div>
-
-          <div className="space-y-3">
-            {pack.puzzles.map((puzzle, index) => {
-              const previewLines = wrapMiniBoardPhrase(puzzle.phrase);
-              return (
-                <div key={puzzle.id} className={`${STUDIO_TILE} p-3.5 sm:p-4 space-y-3.5`}>
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="font-display font-bold text-sm text-amber-300">
-                      Round {index + 1}
+              <div className="divide-y divide-slate-800/80">
+                {/* Rule 1: Paid Vowels */}
+                <div className="py-4 first:pt-0 space-y-3">
+                  <label className="flex items-start justify-between gap-4 cursor-pointer min-h-[44px]">
+                    <span className="text-sm text-slate-400 leading-relaxed">
+                      <strong className="block text-white font-semibold">
+                        Paid Vowels (A, E, I, O, U)
+                      </strong>
+                      Teams spend points to buy vowels. Vowels automatically lock when a team does
+                      not have enough points.
                     </span>
-                    <div className="flex items-center gap-1.5">
-                      <button
-                        type="button"
-                        disabled={index === 0}
-                        onClick={() => movePuzzle(index, -1)}
-                        aria-label="Move round up"
-                        className={`h-11 w-11 rounded-xl border border-slate-700 bg-slate-800 hover:bg-slate-700 text-slate-200 disabled:opacity-30 flex items-center justify-center cursor-pointer ${TOUCH_PRESS_SOFT}`}
-                      >
-                        <ArrowUp className="w-4 h-4" />
-                      </button>
-                      <button
-                        type="button"
-                        disabled={index === pack.puzzles.length - 1}
-                        onClick={() => movePuzzle(index, 1)}
-                        aria-label="Move round down"
-                        className={`h-11 w-11 rounded-xl border border-slate-700 bg-slate-800 hover:bg-slate-700 text-slate-200 disabled:opacity-30 flex items-center justify-center cursor-pointer ${TOUCH_PRESS_SOFT}`}
-                      >
-                        <ArrowDown className="w-4 h-4" />
-                      </button>
-                      <button
-                        type="button"
-                        disabled={pack.puzzles.length <= 1}
-                        onClick={() => removePuzzle(puzzle.id)}
-                        aria-label="Delete round"
-                        className={`h-11 w-11 rounded-xl border border-slate-700 bg-slate-800 hover:bg-rose-950/60 hover:border-rose-500/60 hover:text-rose-300 text-slate-400 disabled:opacity-30 flex items-center justify-center cursor-pointer ${TOUCH_PRESS_SOFT}`}
-                      >
-                        <Trash2 className="w-4 h-4" />
-                      </button>
-                    </div>
-                  </div>
+                    <span className="relative inline-flex shrink-0 items-center mt-1">
+                      <input
+                        type="checkbox"
+                        checked={!pack.freeVowels}
+                        onChange={(e) => {
+                          const paid = e.target.checked;
+                          onChangePack({
+                            ...pack,
+                            freeVowels: !paid,
+                            vowelCost: paid && pack.vowelCost <= 0 ? 150 : pack.vowelCost,
+                          });
+                        }}
+                        className="sr-only peer"
+                      />
+                      <span className="w-11 h-6 rounded-full bg-slate-700 peer-checked:bg-amber-400 peer-focus-visible:ring-2 peer-focus-visible:ring-amber-300 transition-colors after:content-[''] after:absolute after:top-0.5 after:left-0.5 after:w-5 after:h-5 after:rounded-full after:bg-white after:shadow-sm after:transition-transform peer-checked:after:translate-x-5" />
+                    </span>
+                  </label>
 
-                  <div className="grid grid-cols-1 lg:grid-cols-12 gap-3.5 items-center">
-                    <div className="lg:col-span-7 space-y-3 min-w-0">
-                      <div className="grid grid-cols-1 sm:grid-cols-12 gap-3">
-                        <div className="sm:col-span-5 space-y-1">
-                          <label className={STUDIO_LABEL}>Category</label>
-                          <input
-                            type="text"
-                            value={puzzle.category}
-                            maxLength={28}
-                            onChange={(e) =>
-                              updatePuzzle(puzzle.id, { category: e.target.value })
-                            }
-                            placeholder="e.g., Friendly Animal"
-                            className={`w-full px-3 ${STUDIO_INPUT}`}
-                          />
-                        </div>
-                        <div className="sm:col-span-7 space-y-1">
-                          <label className={STUDIO_LABEL}>Hidden Word / Phrase</label>
-                          <input
-                            type="text"
-                            value={puzzle.phrase}
-                            maxLength={40}
-                            onChange={(e) =>
-                              updatePuzzle(puzzle.id, {
-                                phrase: e.target.value
-                                  .toUpperCase()
-                                  .replace(/[^A-Z0-9\s!?'-]/g, ''),
-                              })
-                            }
-                            placeholder="e.g., HAPPY DOG"
-                            className={`w-full px-3 font-mono font-bold tracking-wide ${STUDIO_INPUT}`}
-                          />
-                        </div>
-                      </div>
-
-                      <div className="space-y-1">
-                        <label className={STUDIO_LABEL}>Kid-Friendly Clue (optional)</label>
-                        <input
-                          type="text"
-                          value={puzzle.clue}
-                          maxLength={85}
-                          onChange={(e) => updatePuzzle(puzzle.id, { clue: e.target.value })}
-                          placeholder="e.g., A furry friend that loves to wag its tail!"
-                          className={`w-full px-3 ${STUDIO_INPUT}`}
-                        />
-                      </div>
+                  {!pack.freeVowels && (
+                    <div className="flex items-center justify-between gap-3 pt-1">
+                      <label htmlFor="vowel-cost" className="text-xs font-semibold text-slate-300">
+                        Vowel Cost (pts)
+                      </label>
+                      <input
+                        id="vowel-cost"
+                        type="number"
+                        min={50}
+                        max={500}
+                        step={50}
+                        value={pack.vowelCost}
+                        onChange={(e) =>
+                          onChangePack({
+                            ...pack,
+                            vowelCost: Math.max(0, Number(e.target.value) || 0),
+                          })
+                        }
+                        className={`w-28 px-3 text-right font-mono font-bold tabular-nums ${INPUT_FIELD}`}
+                      />
                     </div>
-
-                    {/* Live Mini TV Board Tile Preview */}
-                    <div className="lg:col-span-5 rounded-xl bg-slate-950 border-2 border-amber-400/70 p-3 space-y-2 shadow-[0_0_24px_rgba(250,204,21,0.12)]">
-                      <p className="text-[11px] font-display font-bold text-amber-300 uppercase tracking-wider text-center truncate">
-                        {puzzle.category || 'CATEGORY'}
-                      </p>
-                      <div className="space-y-1.5 py-1">
-                        {previewLines.map((line, lIdx) => (
-                          <div
-                            key={lIdx}
-                            className="flex items-center justify-center gap-1 flex-wrap"
-                          >
-                            {line.split('').map((ch, cIdx) =>
-                              ch === ' ' ? (
-                                <span key={cIdx} className="w-2.5" />
-                              ) : (
-                                <span
-                                  key={cIdx}
-                                  className="w-6 h-7 rounded bg-white text-slate-900 font-display font-bold text-xs flex items-center justify-center border-b-2 border-sky-400"
-                                >
-                                  {ch}
-                                </span>
-                              )
-                            )}
-                          </div>
-                        ))}
-                      </div>
-                    </div>
-                  </div>
+                  )}
                 </div>
-              );
-            })}
+
+                {/* Rule 2: Auto-Reveal First Letter */}
+                <div className="py-4">
+                  <label className="flex items-start justify-between gap-4 cursor-pointer min-h-[44px]">
+                    <span className="text-sm text-slate-400 leading-relaxed">
+                      <strong className="block text-white font-semibold">
+                        Auto-Reveal First Letter
+                      </strong>
+                      Opens the starting letter at the beginning of each round for preschool &amp;
+                      early readers.
+                    </span>
+                    <span className="relative inline-flex shrink-0 items-center mt-1">
+                      <input
+                        type="checkbox"
+                        checked={pack.autoRevealFirstLetter}
+                        onChange={(e) =>
+                          onChangePack({ ...pack, autoRevealFirstLetter: e.target.checked })
+                        }
+                        className="sr-only peer"
+                      />
+                      <span className="w-11 h-6 rounded-full bg-slate-700 peer-checked:bg-amber-400 peer-focus-visible:ring-2 peer-focus-visible:ring-amber-300 transition-colors after:content-[''] after:absolute after:top-0.5 after:left-0.5 after:w-5 after:h-5 after:rounded-full after:bg-white after:shadow-sm after:transition-transform peer-checked:after:translate-x-5" />
+                    </span>
+                  </label>
+                </div>
+
+                {/* Rule 3: Show Teacher Clue */}
+                <div className="py-4 last:pb-0">
+                  <label className="flex items-start justify-between gap-4 cursor-pointer min-h-[44px]">
+                    <span className="text-sm text-slate-400 leading-relaxed">
+                      <strong className="block text-white font-semibold">
+                        Show Teacher Clue on TV
+                      </strong>
+                      Displays the kid-friendly hint ribbon under the puzzle board automatically.
+                    </span>
+                    <span className="relative inline-flex shrink-0 items-center mt-1">
+                      <input
+                        type="checkbox"
+                        checked={pack.showClueByDefault}
+                        onChange={(e) =>
+                          onChangePack({ ...pack, showClueByDefault: e.target.checked })
+                        }
+                        className="sr-only peer"
+                      />
+                      <span className="w-11 h-6 rounded-full bg-slate-700 peer-checked:bg-amber-400 peer-focus-visible:ring-2 peer-focus-visible:ring-amber-300 transition-colors after:content-[''] after:absolute after:top-0.5 after:left-0.5 after:w-5 after:h-5 after:rounded-full after:bg-white after:shadow-sm after:transition-transform peer-checked:after:translate-x-5" />
+                    </span>
+                  </label>
+                </div>
+              </div>
+            </section>
           </div>
-        </section>
-      )}
+        )}
 
-      {/* TAB 4: WHEEL BUILDER WITH LIVE SVG PREVIEW */}
-      {activeTab === 'wheel' && (
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 sm:gap-5 items-start">
-          {/* Left Sticky Live Wheel Preview */}
-          <aside className={`lg:col-span-5 lg:sticky lg:top-24 ${STUDIO_CARD_GOLD} p-4 sm:p-6 space-y-4`}>
-            <div className="text-center space-y-1">
-              <h2 className="font-display font-bold text-lg text-white">Live Wheel Preview</h2>
-              <p className="text-xs text-slate-400">
-                {pack.wedges.length} slices · Auto-contrast labels match your TV stage
-              </p>
-            </div>
-
-            <WheelPreviewSvg wedges={pack.wedges} />
-
-            <div className="grid grid-cols-2 gap-2 pt-3 border-t border-slate-800">
-              <button
-                type="button"
-                onClick={() => {
-                  onChangePack({ ...pack, wedges: PRESCHOOL_FRIENDLY_WEDGES });
-                  showTempNotice('success', 'Applied Preschool-Friendly wheel slices.');
-                }}
-                className={`min-h-[44px] px-3 rounded-xl bg-slate-800 border border-slate-700 hover:bg-slate-700 text-slate-100 text-xs font-bold whitespace-nowrap cursor-pointer ${TOUCH_PRESS}`}
-              >
-                Preschool Preset
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  onChangePack({ ...pack, wedges: CLASSIC_ELEMENTARY_WEDGES });
-                  showTempNotice('success', 'Applied Classic Elementary wheel slices.');
-                }}
-                className={`min-h-[44px] px-3 rounded-xl bg-slate-800 border border-slate-700 hover:bg-slate-700 text-slate-100 text-xs font-bold whitespace-nowrap cursor-pointer ${TOUCH_PRESS}`}
-              >
-                Classic Preset
-              </button>
-            </div>
-          </aside>
-
-          {/* Right Spacious Slice Editor */}
-          <section className={`lg:col-span-7 ${STUDIO_CARD} p-4 sm:p-6 space-y-4`}>
-            <div className="flex items-start justify-between gap-3">
+        {/* TAB 3: PUZZLE ROUNDS */}
+        {activeTab === 'puzzles' && (
+          <section className={`${SURFACE_PANEL} p-5 sm:p-6 space-y-5`}>
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-slate-800/80">
               <div className="min-w-0">
                 <h2 className="font-display font-bold text-lg text-white">
-                  Wheel Slices ({pack.wedges.length}/16)
+                  Puzzle Rounds ({pack.puzzles.length})
                 </h2>
-                <p className="text-xs text-slate-400">
-                  Use 6 to 16 slices. Colors and labels update the preview immediately.
+                <p className="text-xs text-slate-400 mt-0.5">
+                  Keep phrases short (1–3 words) for early readers. Live board tiles preview how
+                  each phrase wraps on the TV.
                 </p>
               </div>
               <button
                 type="button"
-                disabled={pack.wedges.length >= 16}
-                onClick={addWedge}
-                className={`shrink-0 min-h-[44px] px-3.5 rounded-xl bg-amber-400 border-2 border-amber-200 hover:bg-amber-300 disabled:opacity-40 disabled:active:scale-100 text-slate-950 text-xs font-bold flex items-center gap-1.5 whitespace-nowrap cursor-pointer ${TOUCH_PRESS}`}
+                onClick={addPuzzle}
+                className={`shrink-0 min-h-[44px] px-4 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 text-sm font-display font-bold flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer ${TOUCH_PRESS}`}
               >
                 <Plus className="w-4 h-4" />
-                <span>Add Slice</span>
+                <span>Add Puzzle Round</span>
               </button>
             </div>
 
-            <div className="space-y-2.5">
-              {pack.wedges.map((wedge, idx) => (
-                <div
-                  key={wedge.id}
-                  className={`flex flex-wrap sm:flex-nowrap items-center gap-2.5 p-3 ${STUDIO_TILE}`}
-                >
-                  <span className="font-mono text-xs font-bold text-slate-500 w-5 text-center shrink-0">
-                    {idx + 1}
-                  </span>
-                  <input
-                    type="color"
-                    aria-label={`Color for ${wedge.label}`}
-                    value={wedge.color}
-                    onChange={(e) => {
-                      const nextColor = e.target.value;
-                      updateWedge(wedge.id, {
-                        color: nextColor,
-                        textColor: getHexLuminance(nextColor) > 145 ? '#0F172A' : '#FFFFFF',
-                      });
-                    }}
-                    className="h-11 w-11 rounded-xl border border-slate-700 bg-slate-950 cursor-pointer shrink-0 p-0.5"
-                  />
-                  <input
-                    type="text"
-                    value={wedge.label}
-                    maxLength={12}
-                    aria-label="Slice label"
-                    onChange={(e) => updateWedge(wedge.id, { label: e.target.value })}
-                    className="flex-1 min-w-[120px] h-11 rounded-xl bg-slate-950 border border-slate-700 px-3 text-base font-bold text-white placeholder:text-slate-500 focus:outline-none focus:border-amber-400"
-                  />
-                  <select
-                    aria-label="Slice action type"
-                    value={wedge.type}
-                    onChange={(e) => {
-                      const nextType = e.target.value as WedgeType;
-                      const defaultLabel =
-                        nextType === 'POINTS'
-                          ? `${wedge.value || 200}`
-                          : nextType === 'FREE_LETTER'
-                          ? 'FREE LETTER'
-                          : nextType === 'DOUBLE_POINTS'
-                          ? 'STAR x2'
-                          : nextType === 'SKIP_TURN'
-                          ? 'SKIP TURN'
-                          : nextType === 'OOPS_HALF'
-                          ? 'OOPS! -50%'
-                          : 'BANKRUPT';
-                      const defaultColor =
-                        nextType === 'OOPS_HALF'
-                          ? '#4C1D95'
-                          : nextType === 'BANKRUPT'
-                          ? '#1E293B'
-                          : nextType === 'SKIP_TURN'
-                          ? '#CBD5E1'
-                          : wedge.color;
-                      const defaultText =
-                        nextType === 'OOPS_HALF'
-                          ? '#FDE047'
-                          : nextType === 'BANKRUPT'
-                          ? '#FCA5A5'
-                          : nextType === 'SKIP_TURN'
-                          ? '#0F172A'
-                          : getHexLuminance(defaultColor) > 145
-                          ? '#0F172A'
-                          : '#FFFFFF';
-                      updateWedge(wedge.id, {
-                        type: nextType,
-                        label: defaultLabel,
-                        color: defaultColor,
-                        textColor: defaultText,
-                        value:
-                          nextType === 'POINTS' ||
-                          nextType === 'FREE_LETTER' ||
-                          nextType === 'DOUBLE_POINTS'
-                            ? wedge.value || 200
-                            : 0,
-                      });
-                    }}
-                    className="w-full sm:w-36 h-11 rounded-xl bg-slate-950 border border-slate-700 px-2.5 text-base text-white focus:outline-none focus:border-amber-400"
-                  >
-                    {WEDGE_TYPE_OPTIONS.map((opt) => (
-                      <option key={opt.value} value={opt.value}>
-                        {opt.label}
-                      </option>
-                    ))}
-                  </select>
-                  {(wedge.type === 'POINTS' ||
-                    wedge.type === 'FREE_LETTER' ||
-                    wedge.type === 'DOUBLE_POINTS') && (
-                    <input
-                      type="number"
-                      aria-label="Slice points value"
-                      min={0}
-                      max={5000}
-                      step={50}
-                      value={wedge.value}
-                      onChange={(e) => {
-                        const val = Math.max(0, Number(e.target.value) || 0);
-                        updateWedge(wedge.id, {
-                          value: val,
-                          label: wedge.type === 'POINTS' ? `${val}` : wedge.label,
-                        });
-                      }}
-                      className="w-24 h-11 rounded-xl bg-slate-950 border border-slate-700 px-2.5 text-base font-mono font-bold tabular-nums text-white focus:outline-none focus:border-amber-400"
-                    />
-                  )}
-                  <button
-                    type="button"
-                    disabled={pack.wedges.length <= 6}
-                    onClick={() => removeWedge(wedge.id)}
-                    aria-label="Remove wheel slice"
-                    className={`h-11 w-11 rounded-xl border border-slate-700 bg-slate-800 hover:bg-rose-950/60 hover:border-rose-500/60 hover:text-rose-300 text-slate-400 disabled:opacity-30 flex items-center justify-center cursor-pointer shrink-0 ${TOUCH_PRESS_SOFT}`}
-                  >
-                    <Trash2 className="w-4 h-4" />
-                  </button>
-                </div>
-              ))}
+            <div className="divide-y divide-slate-800/80">
+              {pack.puzzles.map((puzzle, index) => {
+                const previewLines = wrapMiniBoardPhrase(puzzle.phrase);
+                return (
+                  <div key={puzzle.id} className="py-5 first:pt-1 last:pb-0 space-y-4">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-display font-bold text-base text-amber-300 tabular-nums">
+                        Round {index + 1}
+                      </span>
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          disabled={index === 0}
+                          onClick={() => movePuzzle(index, -1)}
+                          aria-label="Move round up"
+                          className={`h-10 w-10 rounded-xl border border-slate-800 bg-slate-950 hover:bg-slate-800 text-slate-300 disabled:opacity-30 flex items-center justify-center cursor-pointer ${TOUCH_PRESS_SOFT}`}
+                        >
+                          <ArrowUp className="w-4 h-4" />
+                        </button>
+                        <button
+                          type="button"
+                          disabled={index === pack.puzzles.length - 1}
+                          onClick={() => movePuzzle(index, 1)}
+                          aria-label="Move round down"
+                          className={`h-10 w-10 rounded-xl border border-slate-800 bg-slate-950 hover:bg-slate-800 text-slate-300 disabled:opacity-30 flex items-center justify-center cursor-pointer ${TOUCH_PRESS_SOFT}`}
+                        >
+                          <ArrowDown className="w-4 h-4" />
+                        </button>
+                        <button
+                          type="button"
+                          disabled={pack.puzzles.length <= 1}
+                          onClick={() => removePuzzle(puzzle.id)}
+                          aria-label="Delete round"
+                          className={`h-10 w-10 rounded-xl border border-slate-800 bg-slate-950 hover:bg-rose-950/60 hover:border-rose-500/60 hover:text-rose-300 text-slate-400 disabled:opacity-30 flex items-center justify-center cursor-pointer ${TOUCH_PRESS_SOFT}`}
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-center">
+                      <div className="lg:col-span-7 space-y-3 min-w-0">
+                        <div className="grid grid-cols-1 sm:grid-cols-12 gap-3">
+                          <div className="sm:col-span-5 space-y-1">
+                            <label className={FIELD_LABEL}>Category</label>
+                            <input
+                              type="text"
+                              value={puzzle.category}
+                              maxLength={28}
+                              onChange={(e) =>
+                                updatePuzzle(puzzle.id, { category: e.target.value })
+                              }
+                              placeholder="e.g., Friendly Animal"
+                              className={`w-full px-3.5 ${INPUT_FIELD}`}
+                            />
+                          </div>
+                          <div className="sm:col-span-7 space-y-1">
+                            <label className={FIELD_LABEL}>Hidden Word / Phrase</label>
+                            <input
+                              type="text"
+                              value={puzzle.phrase}
+                              maxLength={40}
+                              onChange={(e) =>
+                                updatePuzzle(puzzle.id, {
+                                  phrase: e.target.value
+                                    .toUpperCase()
+                                    .replace(/[^A-Z0-9\s!?'-]/g, ''),
+                                })
+                              }
+                              placeholder="e.g., HAPPY DOG"
+                              className={`w-full px-3.5 font-mono font-bold tracking-wide ${INPUT_FIELD}`}
+                            />
+                          </div>
+                        </div>
+
+                        <div className="space-y-1">
+                          <label className={FIELD_LABEL}>Kid-Friendly Clue (optional)</label>
+                          <input
+                            type="text"
+                            value={puzzle.clue}
+                            maxLength={85}
+                            onChange={(e) => updatePuzzle(puzzle.id, { clue: e.target.value })}
+                            placeholder="e.g., A furry friend that loves to wag its tail!"
+                            className={`w-full px-3.5 ${INPUT_FIELD}`}
+                          />
+                        </div>
+                      </div>
+
+                      {/* Illuminated Mini TV Puzzle Board Preview */}
+                      <div className="lg:col-span-5 rounded-2xl bg-slate-950 border-2 border-amber-400/60 p-4 space-y-2.5 shadow-[0_0_24px_rgba(250,204,21,0.1)]">
+                        <p className="text-xs font-display font-bold text-amber-300 tracking-wide text-center truncate">
+                          {puzzle.category || 'Category'}
+                        </p>
+                        <div className="space-y-1.5 py-1">
+                          {previewLines.map((line, lIdx) => (
+                            <div
+                              key={lIdx}
+                              className="flex items-center justify-center gap-1 flex-wrap"
+                            >
+                              {line.split('').map((ch, cIdx) =>
+                                ch === ' ' ? (
+                                  <span key={cIdx} className="w-2.5" />
+                                ) : (
+                                  <span
+                                    key={cIdx}
+                                    className="w-7 h-8 rounded-md bg-white text-slate-950 font-display font-bold text-sm flex items-center justify-center border-b-2 border-sky-400 shadow-xs"
+                                  >
+                                    {ch}
+                                  </span>
+                                )
+                              )}
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
             </div>
           </section>
-        </div>
-      )}
-    </main>
+        )}
+
+        {/* TAB 4: WHEEL BUILDER WITH LIVE SVG PREVIEW */}
+        {activeTab === 'wheel' && (
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+            {/* Left Sticky Live Wheel Preview */}
+            <aside
+              className={`lg:col-span-5 lg:sticky lg:top-24 ${SURFACE_PANEL} p-5 sm:p-6 space-y-5`}
+            >
+              <div className="text-center space-y-1">
+                <h2 className="font-display font-bold text-lg text-white">Live Wheel Preview</h2>
+                <p className="text-xs text-slate-400">
+                  {pack.wedges.length} slices · Auto-contrast labels match your TV stage
+                </p>
+              </div>
+
+              <WheelPreviewSvg wedges={pack.wedges} />
+
+              <div className="grid grid-cols-2 gap-2.5 pt-4 border-t border-slate-800/80">
+                <button
+                  type="button"
+                  onClick={() => {
+                    onChangePack({ ...pack, wedges: PRESCHOOL_FRIENDLY_WEDGES });
+                    showTempNotice('success', 'Applied Preschool-Friendly wheel slices.');
+                  }}
+                  className={`min-h-[44px] px-3 rounded-xl bg-slate-950 border border-slate-700 hover:bg-slate-800 hover:border-amber-400/50 text-slate-100 text-xs font-semibold whitespace-nowrap cursor-pointer ${TOUCH_PRESS}`}
+                >
+                  Preschool Preset
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    onChangePack({ ...pack, wedges: CLASSIC_ELEMENTARY_WEDGES });
+                    showTempNotice('success', 'Applied Classic Elementary wheel slices.');
+                  }}
+                  className={`min-h-[44px] px-3 rounded-xl bg-slate-950 border border-slate-700 hover:bg-slate-800 hover:border-amber-400/50 text-slate-100 text-xs font-semibold whitespace-nowrap cursor-pointer ${TOUCH_PRESS}`}
+                >
+                  Classic Preset
+                </button>
+              </div>
+            </aside>
+
+            {/* Right Clean Slice Editor */}
+            <section className={`lg:col-span-7 ${SURFACE_PANEL} p-5 sm:p-6 space-y-4`}>
+              <div className="flex items-start justify-between gap-3 pb-3 border-b border-slate-800/80">
+                <div className="min-w-0">
+                  <h2 className="font-display font-bold text-lg text-white">
+                    Wheel Slices ({pack.wedges.length}/16)
+                  </h2>
+                  <p className="text-xs text-slate-400 mt-0.5">
+                    Use 6 to 16 slices. Changes update the live wheel immediately.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  disabled={pack.wedges.length >= 16}
+                  onClick={addWedge}
+                  className={`shrink-0 min-h-[44px] px-4 rounded-xl bg-amber-400 hover:bg-amber-300 disabled:opacity-40 text-slate-950 text-sm font-display font-bold flex items-center gap-1.5 whitespace-nowrap cursor-pointer ${TOUCH_PRESS}`}
+                >
+                  <Plus className="w-4 h-4" />
+                  <span>Add Slice</span>
+                </button>
+              </div>
+
+              <div className="divide-y divide-slate-800/70">
+                {pack.wedges.map((wedge, idx) => (
+                  <div
+                    key={wedge.id}
+                    className="flex flex-wrap sm:flex-nowrap items-center gap-2.5 py-3 first:pt-1 last:pb-0"
+                  >
+                    <span className="font-mono text-xs font-semibold text-slate-500 w-5 text-center shrink-0 tabular-nums">
+                      {idx + 1}
+                    </span>
+                    <input
+                      type="color"
+                      aria-label={`Color for ${wedge.label}`}
+                      value={wedge.color}
+                      onChange={(e) => {
+                        const nextColor = e.target.value;
+                        updateWedge(wedge.id, {
+                          color: nextColor,
+                          textColor: getHexLuminance(nextColor) > 145 ? '#0F172A' : '#FFFFFF',
+                        });
+                      }}
+                      className="h-11 w-11 rounded-xl border border-slate-700 bg-slate-950 cursor-pointer shrink-0 p-1"
+                    />
+                    <input
+                      type="text"
+                      value={wedge.label}
+                      maxLength={12}
+                      aria-label="Slice label"
+                      onChange={(e) => updateWedge(wedge.id, { label: e.target.value })}
+                      className={`flex-1 min-w-[115px] px-3 font-bold ${INPUT_FIELD}`}
+                    />
+                    <select
+                      aria-label="Slice action type"
+                      value={wedge.type}
+                      onChange={(e) => {
+                        const nextType = e.target.value as WedgeType;
+                        const defaultLabel =
+                          nextType === 'POINTS'
+                            ? `${wedge.value || 200}`
+                            : nextType === 'FREE_LETTER'
+                            ? 'FREE LETTER'
+                            : nextType === 'DOUBLE_POINTS'
+                            ? 'STAR x2'
+                            : nextType === 'SKIP_TURN'
+                            ? 'SKIP TURN'
+                            : nextType === 'OOPS_HALF'
+                            ? 'OOPS! -50%'
+                            : 'BANKRUPT';
+                        const defaultColor =
+                          nextType === 'OOPS_HALF'
+                            ? '#4C1D95'
+                            : nextType === 'BANKRUPT'
+                            ? '#1E293B'
+                            : nextType === 'SKIP_TURN'
+                            ? '#CBD5E1'
+                            : wedge.color;
+                        const defaultText =
+                          nextType === 'OOPS_HALF'
+                            ? '#FDE047'
+                            : nextType === 'BANKRUPT'
+                            ? '#FCA5A5'
+                            : nextType === 'SKIP_TURN'
+                            ? '#0F172A'
+                            : getHexLuminance(defaultColor) > 145
+                            ? '#0F172A'
+                            : '#FFFFFF';
+                        updateWedge(wedge.id, {
+                          type: nextType,
+                          label: defaultLabel,
+                          color: defaultColor,
+                          textColor: defaultText,
+                          value:
+                            nextType === 'POINTS' ||
+                            nextType === 'FREE_LETTER' ||
+                            nextType === 'DOUBLE_POINTS'
+                              ? wedge.value || 200
+                              : 0,
+                        });
+                      }}
+                      className={`w-full sm:w-36 px-2.5 ${INPUT_FIELD}`}
+                    >
+                      {WEDGE_TYPE_OPTIONS.map((opt) => (
+                        <option key={opt.value} value={opt.value}>
+                          {opt.label}
+                        </option>
+                      ))}
+                    </select>
+                    {(wedge.type === 'POINTS' ||
+                      wedge.type === 'FREE_LETTER' ||
+                      wedge.type === 'DOUBLE_POINTS') && (
+                      <input
+                        type="number"
+                        aria-label="Slice points value"
+                        min={0}
+                        max={5000}
+                        step={50}
+                        value={wedge.value}
+                        onChange={(e) => {
+                          const val = Math.max(0, Number(e.target.value) || 0);
+                          updateWedge(wedge.id, {
+                            value: val,
+                            label: wedge.type === 'POINTS' ? `${val}` : wedge.label,
+                          });
+                        }}
+                        className={`w-24 px-2.5 text-right font-mono font-bold tabular-nums ${INPUT_FIELD}`}
+                      />
+                    )}
+                    <button
+                      type="button"
+                      disabled={pack.wedges.length <= 6}
+                      onClick={() => removeWedge(wedge.id)}
+                      aria-label="Remove wheel slice"
+                      className={`h-11 w-11 rounded-xl border border-slate-800 bg-slate-950 hover:bg-rose-950/60 hover:border-rose-500/60 hover:text-rose-300 text-slate-400 disabled:opacity-30 flex items-center justify-center cursor-pointer shrink-0 ${TOUCH_PRESS_SOFT}`}
+                    >
+                      <Trash2 className="w-4 h-4" />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            </section>
+          </div>
+        )}
+      </main>
+    </div>
   );
 };
