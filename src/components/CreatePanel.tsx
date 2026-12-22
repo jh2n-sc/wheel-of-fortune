@@ -19,6 +19,7 @@ import {
 import {
   Download,
   Upload,
+  BookmarkCheck,
   Plus,
   Trash2,
   ArrowUp,
@@ -36,6 +37,7 @@ interface CreatePanelProps {
   pack: GamePack;
   onChangePack: (next: GamePack) => void;
   onPlayPack: (pack: GamePack) => void;
+  onSaveToLibrary?: (pack: GamePack) => void;
 }
 
 type StudioTab = 'show' | 'teams' | 'puzzles' | 'wheel';
@@ -273,6 +275,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({
   pack,
   onChangePack,
   onPlayPack,
+  onSaveToLibrary,
 }) => {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [activeTab, setActiveTab] = useState<StudioTab>('show');
@@ -310,6 +313,16 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({
     }
     downloadGamePackJson({ ...pack, puzzles: validPuzzles });
     showTempNotice('success', 'Saved your classroom game settings as a .json file.');
+  };
+
+  const handleSaveToApp = () => {
+    const validPuzzles = pack.puzzles.filter((p) => /[A-Z]/.test(p.phrase.toUpperCase()));
+    if (validPuzzles.length === 0) {
+      showTempNotice('error', 'Add at least one puzzle with letters before saving.');
+      return;
+    }
+    onSaveToLibrary?.({ ...pack, puzzles: validPuzzles });
+    showTempNotice('success', `Saved "${pack.title}" to your in-app library.`);
   };
 
   const updateAgePreset = (ageLevel: AgePreset) => {
@@ -493,6 +506,15 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({
           >
             <Download className="w-4 h-4" />
             <span>Save .json</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={handleSaveToApp}
+            className="min-h-[44px] px-4 rounded-xl bg-emerald-600 hover:bg-emerald-500 border border-emerald-400/70 text-white font-semibold text-sm flex items-center gap-2 whitespace-nowrap cursor-pointer select-none touch-manipulation active:scale-[0.97] transition-transform duration-100 shadow-md shadow-emerald-950/50"
+          >
+            <BookmarkCheck className="w-4 h-4" />
+            <span>Save to App</span>
           </button>
 
           <button

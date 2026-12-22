@@ -49,10 +49,12 @@ interface PlayPanelProps {
   onLoadPack: (pack: GamePack) => void;
   onGoToCreate: () => void;
   onGoToTutorial?: () => void;
+  onBackToMenu?: () => void;
   soundEnabled: boolean;
   onToggleSound: () => void;
   initialPresenterMode?: 'single' | 'tv' | 'host';
   initialRoomCode?: string | null;
+  launchTarget?: 'here' | 'external';
 }
 
 type ShowStep = 'READY_TO_SPIN' | 'SPINNING' | 'PICK_LETTER' | 'ROUND_SOLVED';
@@ -80,15 +82,44 @@ function shouldBootAndroidDualScreen(initialMode: 'single' | 'tv' | 'host'): boo
   );
 }
 
+// Display-aware launch from Load Settings / Main Menu: the teacher explicitly
+// picks where the game runs, so an explicit target outranks the automatic
+// Android external-display detection.
+//   'here'     -> single-screen Phaser stage on this device, even when an
+//                 external display is attached (and it stays there).
+//   'external' -> Teacher Remote on the phone driving the big screen.
+//   undefined  -> legacy auto-detection (direct mount / URL views).
+function resolveBootPresenterMode(
+  initialMode: 'single' | 'tv' | 'host',
+  launchTarget: 'here' | 'external' | undefined
+): PresenterViewMode {
+  if (initialMode === 'tv') return 'tv';
+  if (launchTarget === 'external') return 'host';
+  if (launchTarget === 'here') return 'single';
+  return shouldBootAndroidDualScreen(initialMode) ? 'host' : initialMode;
+}
+
+// True whenever the panel boots as a phone-side controller of a big screen.
+function bootsIntoExternalDisplay(
+  initialMode: 'single' | 'tv' | 'host',
+  launchTarget: 'here' | 'external' | undefined
+): boolean {
+  if (launchTarget === 'external') return true;
+  if (launchTarget === 'here') return false;
+  return shouldBootAndroidDualScreen(initialMode);
+}
+
 export const PlayPanel: React.FC<PlayPanelProps> = ({
   pack,
   onLoadPack,
   onGoToCreate,
   onGoToTutorial,
+  onBackToMenu,
   soundEnabled,
   onToggleSound,
   initialPresenterMode = 'single',
   initialRoomCode = null,
+  launchTarget,
 }) => {
   const stageRef = useRef<PhaserStageHandle | null>(null);
   const consoleRef = useRef<HostConsoleStageHandle | null>(null);
@@ -97,8 +128,14 @@ export const PlayPanel: React.FC<PlayPanelProps> = ({
   const tvLinkRef = useRef<HTMLAnchorElement | null>(null);
   const pendingSwingTimerRef = useRef<number | null>(null);
   const loadNoticeTimerRef = useRef<number | null>(null);
+  const [initialBootMode] = useState<PresenterViewMode>(() =>
+    resolveBootPresenterMode(initialPresenterMode, launchTarget)
+  );
+  const [bootsDualScreen] = useState<boolean>(() =>
+    bootsIntoExternalDisplay(initialPresenterMode, launchTarget)
+  );
   const preSplitModeRef = useRef<'single' | 'host'>(
-    initialPresenterMode === 'host' ? 'host' : 'single'
+    initialBootMode === 'host' ? 'host' : 'single'
   );
   const syncBridgeRef = useRef<PresenterSyncBridge | null>(null);
   const revisionRef = useRef(0);
@@ -111,9 +148,7 @@ export const PlayPanel: React.FC<PlayPanelProps> = ({
   const syncMessageHandlerRef = useRef<(msg: PresenterSyncMessage) => void>(() => {});
   const broadcastSnapshotRef = useRef<() => void>(() => {});
 
-  const [presenterMode, setPresenterMode] = useState<PresenterViewMode>(() =>
-    shouldBootAndroidDualScreen(initialPresenterMode) ? 'host' : initialPresenterMode
-  );
+  const [presenterMode, setPresenterMode] = useState<PresenterViewMode>(initialBootMode);
   const [roomCode, setRoomCode] = useState<string | null>(() =>
     initialPresenterMode === 'tv' ? getOrCreateTvRoomCode() : normalizeRoomCode(initialRoomCode)
   );
@@ -121,7 +156,7 @@ export const PlayPanel: React.FC<PlayPanelProps> = ({
   const [hostConnected, setHostConnected] = useState(false);
   const [isMobileViewport, setIsMobileViewport] = useState<boolean>(() => {
     if (typeof window === 'undefined') return false;
-    if (shouldBootAndroidDualScreen(initialPresenterMode)) return true;
+    if (bootsDualScreen) return true;
     const isExplicitRemote = new URLSearchParams(window.location.search).get('view') === 'remote';
     if (isExplicitRemote) return true;
     return Boolean(
@@ -161,9 +196,7 @@ export const PlayPanel: React.FC<PlayPanelProps> = ({
   const [isHostMenuOpen, setIsHostMenuOpen] = useState(false);
   const [stageViewMode, setStageViewMode] = useState<StageViewMode>('WHEEL_ACTIVE');
   const [isLetterResolving, setIsLetterResolving] = useState(false);
-  const [tvConnected, setTvConnected] = useState<boolean>(() =>
-    shouldBootAndroidDualScreen(initialPresenterMode)
-  );
+  const [tvConnected, setTvConnected] = useState<boolean>(bootsDualScreen);
   const [remoteSoundEnabled, setRemoteSoundEnabled] = useState(soundEnabled);
   const [loadNotice, setLoadNotice] = useState<{ type: 'ok' | 'err'; text: string } | null>(
     null
@@ -1241,6 +1274,12 @@ export const PlayPanel: React.FC<PlayPanelProps> = ({
 
   useEffect(() => {
     if (typeof window === 'undefined' || !window.matchMedia) return;
+    if (bootsDualScreen) {
+      // Launching onto an external display keeps the phone as the controller,
+      // no matter how wide the viewport is.
+      setIsMobileViewport(true);
+      return;
+    }
     if (new URLSearchParams(window.location.search).get('view') === 'remote') {
       setIsMobileViewport(true);
       return;
@@ -1258,7 +1297,7 @@ export const PlayPanel: React.FC<PlayPanelProps> = ({
     update();
     mq.addEventListener('change', update);
     return () => mq.removeEventListener('change', update);
-  }, []);
+  }, [bootsDualScreen]);
 
   // TV-side effect playback for Host actions.
   const applyRemoteEffect = (effect: PresenterEffect) => {
@@ -1485,9 +1524,11 @@ export const PlayPanel: React.FC<PlayPanelProps> = ({
 
   // Android native external display attach/detach: auto-switch between the
   // single-screen stage and the mobile host remote. Never runs in TV mode and
-  // never kicks a TV screen out of TV mode.
+  // never kicks a TV screen out of TV mode. An explicit launch target from
+  // Load Settings pins the mode the teacher picked, so no auto-switch runs.
   useEffect(() => {
     if (initialPresenterMode === 'tv') return;
+    if (launchTarget) return;
     if (!isAndroidNativeBridgePresent()) return;
     return subscribeAndroidDisplayChanges((connected) => {
       if (presenterModeRef.current === 'tv') return;
@@ -1514,7 +1555,7 @@ export const PlayPanel: React.FC<PlayPanelProps> = ({
         setPresenterMode('single');
       }
     });
-  }, [initialPresenterMode]);
+  }, [initialPresenterMode, launchTarget]);
 
   // Broadcast the authoritative snapshot whenever match state changes.
   useEffect(() => {
@@ -1979,6 +2020,7 @@ export const PlayPanel: React.FC<PlayPanelProps> = ({
             onDisconnectRoom={handleDisconnectRoom}
             onOpenTutorial={onGoToTutorial}
             onSwitchToDesktopConsole={() => setPreferDesktopConsole(true)}
+            onBackToMenu={onBackToMenu}
           />
         ) : (
           <div className="absolute inset-0 select-none">

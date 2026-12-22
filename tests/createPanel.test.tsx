@@ -354,5 +354,43 @@ describe('Suite A: Create Game Studio UI & Mobile-Native Contract', () => {
       fireEvent.click(screen.getByRole('button', { name: /launch show/i }));
       expect(onPlayPack).toHaveBeenCalledWith(expect.objectContaining({ title: 'Imported Custom Pack' }));
     });
+
+    it('A3.6: Save to App validates puzzles and saves the current pack into the in-app library', () => {
+      const onSaveToLibrary = vi.fn();
+      const validPack = clonePack();
+      validPack.title = 'In-App Saved Pack';
+
+      const { unmount } = render(
+        <CreatePanel
+          pack={validPack}
+          onChangePack={vi.fn()}
+          onPlayPack={vi.fn()}
+          onSaveToLibrary={onSaveToLibrary}
+        />
+      );
+
+      fireEvent.click(screen.getByRole('button', { name: /save to app/i }));
+      expect(onSaveToLibrary).toHaveBeenCalledWith(
+        expect.objectContaining({ title: 'In-App Saved Pack' })
+      );
+      expect(screen.getByRole('status')).toHaveTextContent(/saved/i);
+      unmount();
+
+      // Rejects packs with zero lettered puzzles
+      const onSaveInvalid = vi.fn();
+      const invalidPack = clonePack();
+      invalidPack.puzzles = [{ id: 'bad', category: 'Bad', phrase: '???', clue: '' }];
+      render(
+        <CreatePanel
+          pack={invalidPack}
+          onChangePack={vi.fn()}
+          onPlayPack={vi.fn()}
+          onSaveToLibrary={onSaveInvalid}
+        />
+      );
+      fireEvent.click(screen.getByRole('button', { name: /save to app/i }));
+      expect(onSaveInvalid).not.toHaveBeenCalled();
+      expect(screen.getByRole('status')).toHaveTextContent(/add at least one puzzle/i);
+    });
   });
 });

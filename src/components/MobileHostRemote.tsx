@@ -9,6 +9,7 @@ import {
   FileUp,
   Gamepad2,
   HelpCircle,
+  Home,
   Lightbulb,
   Link2,
   Monitor,
@@ -44,6 +45,7 @@ export interface MobileHostRemoteProps {
   onDisconnectRoom: () => void;
   onOpenTutorial?: () => void;
   onSwitchToDesktopConsole?: () => void;
+  onBackToMenu?: () => void;
 }
 
 const THEME_IDS = Object.keys(STAGE_THEMES) as StageThemeId[];
@@ -73,6 +75,7 @@ export const MobileHostRemote: React.FC<MobileHostRemoteProps> = ({
   onDisconnectRoom,
   onOpenTutorial,
   onSwitchToDesktopConsole,
+  onBackToMenu,
 }) => {
   const [activeTab, setActiveTab] = useState<RemoteTab>('play');
   const [roomInput, setRoomInput] = useState(roomCode ?? '');
@@ -759,6 +762,17 @@ export const MobileHostRemote: React.FC<MobileHostRemoteProps> = ({
                 >
                   <Monitor className="w-3.5 h-3.5" />
                   <span>Switch to Desktop Phaser Console</span>
+                </button>
+              )}
+
+              {onBackToMenu && (
+                <button
+                  type="button"
+                  onClick={onBackToMenu}
+                  className="w-full min-h-[44px] py-2.5 px-3 rounded-xl bg-amber-400 border border-amber-300 text-slate-950 text-xs font-bold flex items-center justify-center gap-1.5 select-none touch-manipulation active:scale-[0.97] transition-transform duration-100"
+                >
+                  <Home className="w-3.5 h-3.5" />
+                  <span>Main Menu</span>
                 </button>
               )}
             </div>
