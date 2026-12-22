@@ -40,6 +40,24 @@ interface CreatePanelProps {
 
 type StudioTab = 'show' | 'teams' | 'puzzles' | 'wheel';
 
+/**
+ * Dark-navy studio surfaces shared by the whole Create Game Studio, mirroring
+ * the mobile-native game-show look of the teacher remote.
+ */
+const STUDIO_CARD =
+  'rounded-2xl bg-slate-900/95 border border-slate-800 shadow-lg shadow-slate-950/50';
+const STUDIO_CARD_GOLD =
+  'rounded-2xl bg-slate-900/90 border border-amber-400/25 shadow-lg shadow-slate-950/50';
+const STUDIO_TILE = 'rounded-xl bg-slate-950/75 border border-slate-800';
+const STUDIO_INPUT =
+  'min-h-[44px] rounded-xl bg-slate-950 border border-slate-700 text-base text-white placeholder:text-slate-500 focus:outline-none focus:border-amber-400';
+const STUDIO_LABEL =
+  'block text-[11px] font-bold uppercase tracking-wider text-slate-400';
+const TOUCH_PRESS =
+  'select-none touch-manipulation active:scale-[0.97] transition-transform duration-100';
+const TOUCH_PRESS_SOFT =
+  'select-none touch-manipulation active:scale-[0.96] transition-transform duration-100';
+
 const WEDGE_TYPE_OPTIONS: { value: WedgeType; label: string }[] = [
   { value: 'POINTS', label: 'Points' },
   { value: 'FREE_LETTER', label: 'Free Letter' },
@@ -154,12 +172,31 @@ const WheelPreviewSvg: React.FC<{ wedges: WheelWedgeConfig[] }> = ({ wedges }) =
   return (
     <svg
       viewBox="0 0 360 360"
-      className="w-full max-w-[320px] mx-auto drop-shadow-md select-none"
+      className="w-full max-w-[320px] mx-auto drop-shadow-[0_0_24px_rgba(250,204,21,0.22)] select-none"
       role="img"
       aria-label={`Live preview of ${wedges.length}-slice classroom wheel`}
     >
-      {/* Outer studio bezel */}
-      <circle cx={cx} cy={cy} r={radius + 20} fill="#1E293B" stroke="#FACC15" strokeWidth={5} />
+      {/* Studio halo that separates the gold bezel from the dark card */}
+      <circle cx={cx} cy={cy} r={radius + 32} fill="#FACC15" opacity={0.06} />
+
+      {/* Outer studio bezel with glowing game-show gold rim */}
+      <circle
+        cx={cx}
+        cy={cy}
+        r={radius + 20}
+        fill="#0F172A"
+        stroke="#FACC15"
+        strokeWidth={5}
+      />
+      <circle
+        cx={cx}
+        cy={cy}
+        r={radius + 26}
+        fill="none"
+        stroke="#FDE68A"
+        strokeOpacity={0.35}
+        strokeWidth={2}
+      />
       {bulbs.map((b) => (
         <circle
           key={b.idx}
@@ -412,16 +449,23 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({
   ];
 
   return (
-    <main className="mx-auto max-w-[1220px] px-4 sm:px-6 py-7 space-y-6">
+    <main className="mx-auto w-full max-w-[1220px] px-3 sm:px-6 pt-4 sm:pt-6 space-y-4 sm:space-y-5 pb-[max(2rem,env(safe-area-inset-bottom))]">
       {/* Compact Studio Header & JSON File Actions */}
-      <section className="flex flex-col md:flex-row md:items-center justify-between gap-4 pb-5 border-b border-slate-200">
-        <div className="space-y-1">
-          <h1 className="font-display font-bold text-2xl sm:text-3xl text-slate-900 tracking-tight">
+      <section
+        className={`${STUDIO_CARD_GOLD} p-4 sm:p-6 flex flex-col md:flex-row md:items-center justify-between gap-4`}
+      >
+        <div className="min-w-0 space-y-1.5">
+          <span className="inline-flex items-center gap-1.5 rounded-full bg-amber-400/15 border border-amber-400/40 px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wider text-amber-300">
+            <Sparkles className="w-3 h-3" />
+            <span>Game Studio</span>
+          </span>
+          <h1 className="font-display font-bold text-2xl sm:text-3xl text-white tracking-tight">
             Teacher Game Studio
           </h1>
-          <p className="text-sm text-slate-600">
+          <p className="text-sm text-slate-400">
             Design your classroom TV show and export a{' '}
-            <span className="font-mono text-slate-800">.json</span> pack to reuse anytime.
+            <span className="font-mono font-bold text-amber-300">.json</span> pack to reuse
+            anytime.
           </p>
         </div>
 
@@ -436,16 +480,16 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({
           <button
             type="button"
             onClick={() => fileInputRef.current?.click()}
-            className="h-10 px-4 rounded-lg bg-white hover:bg-slate-100 text-slate-800 border border-slate-300 font-semibold text-sm flex items-center gap-2 whitespace-nowrap cursor-pointer transition-colors"
+            className={`min-h-[44px] px-4 rounded-xl bg-slate-800 border border-slate-700 hover:bg-slate-700 text-slate-100 font-semibold text-sm flex items-center gap-2 whitespace-nowrap cursor-pointer ${TOUCH_PRESS}`}
           >
-            <Upload className="w-4 h-4" />
+            <Upload className="w-4 h-4 text-amber-400" />
             <span>Open .json</span>
           </button>
 
           <button
             type="button"
             onClick={handleExportJson}
-            className="h-10 px-4 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white font-semibold text-sm flex items-center gap-2 whitespace-nowrap cursor-pointer transition-colors shadow-xs"
+            className={`min-h-[44px] px-4 rounded-xl bg-indigo-600 border border-indigo-400/70 hover:bg-indigo-500 text-white font-semibold text-sm flex items-center gap-2 whitespace-nowrap cursor-pointer ${TOUCH_PRESS}`}
           >
             <Download className="w-4 h-4" />
             <span>Save .json</span>
@@ -454,7 +498,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({
           <button
             type="button"
             onClick={() => onPlayPack(pack)}
-            className="h-10 px-4 rounded-lg bg-amber-400 hover:bg-amber-300 text-slate-950 font-display font-bold text-sm whitespace-nowrap cursor-pointer transition-colors shadow-xs"
+            className={`min-h-[44px] px-4 rounded-xl bg-amber-400 border-2 border-amber-200 hover:bg-amber-300 text-slate-950 font-display font-bold text-sm whitespace-nowrap cursor-pointer shadow-lg shadow-amber-500/20 ${TOUCH_PRESS}`}
           >
             Launch Show
           </button>
@@ -464,26 +508,23 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({
       {notice && (
         <div
           role="status"
-          className={`rounded-lg px-4 py-3 text-sm font-medium flex items-center gap-2.5 border ${
+          className={`rounded-2xl px-4 py-3 text-sm font-semibold flex items-center gap-2.5 border shadow-lg shadow-slate-950/50 ${
             notice.type === 'success'
-              ? 'bg-emerald-50 text-emerald-900 border-emerald-200'
-              : 'bg-rose-50 text-rose-900 border-rose-200'
+              ? 'bg-emerald-950/90 border-emerald-500/60 text-emerald-200'
+              : 'bg-rose-950/90 border-rose-500/60 text-rose-200'
           }`}
         >
           {notice.type === 'success' ? (
-            <Check className="w-4 h-4 text-emerald-600 shrink-0" />
+            <Check className="w-4 h-4 text-emerald-400 shrink-0" />
           ) : (
-            <AlertCircle className="w-4 h-4 text-rose-600 shrink-0" />
+            <AlertCircle className="w-4 h-4 text-rose-400 shrink-0" />
           )}
-          <span>{notice.text}</span>
+          <span className="leading-snug">{notice.text}</span>
         </div>
       )}
 
       {/* Workspace Tab Navigation */}
-      <nav
-        aria-label="Game Studio Sections"
-        className="grid grid-cols-2 lg:grid-cols-4 gap-3"
-      >
+      <nav aria-label="Game Studio Sections" className="grid grid-cols-2 lg:grid-cols-4 gap-2.5">
         {tabs.map((tab) => {
           const isSelected = activeTab === tab.id;
           return (
@@ -491,15 +532,15 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({
               key={tab.id}
               type="button"
               onClick={() => setActiveTab(tab.id)}
-              className={`text-left p-3.5 rounded-xl border-2 transition-all cursor-pointer flex items-start gap-3 ${
+              className={`text-left min-h-[44px] p-3 rounded-2xl border-2 cursor-pointer flex items-start gap-2.5 ${TOUCH_PRESS} ${
                 isSelected
-                  ? 'bg-indigo-50/70 border-indigo-600 text-indigo-950 shadow-xs'
-                  : 'bg-white border-slate-200 hover:border-slate-300 text-slate-700 hover:bg-slate-50'
+                  ? 'bg-amber-400/15 border-amber-400 text-amber-200 shadow-lg shadow-amber-500/10'
+                  : 'bg-slate-900/90 border-slate-800 text-slate-300 hover:border-amber-400/40 hover:text-white'
               }`}
             >
               <span
-                className={`mt-0.5 p-2 rounded-lg shrink-0 ${
-                  isSelected ? 'bg-indigo-600 text-white' : 'bg-slate-100 text-slate-600'
+                className={`mt-0.5 p-1.5 rounded-lg shrink-0 ${
+                  isSelected ? 'bg-amber-400 text-slate-950' : 'bg-slate-800 text-slate-400'
                 }`}
               >
                 {tab.icon}
@@ -508,7 +549,13 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({
                 <span className="block font-display font-bold text-sm leading-tight truncate">
                   {tab.label}
                 </span>
-                <span className="block text-xs text-slate-500 mt-0.5 truncate">{tab.meta}</span>
+                <span
+                  className={`block text-[11px] mt-0.5 truncate ${
+                    isSelected ? 'text-amber-300/80' : 'text-slate-500'
+                  }`}
+                >
+                  {tab.meta}
+                </span>
               </span>
             </button>
           );
@@ -517,18 +564,18 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({
 
       {/* TAB 1: SHOW & THEME */}
       {activeTab === 'show' && (
-        <div className="space-y-6">
+        <div className="space-y-4 sm:space-y-5">
           {/* Starter Classroom Packs */}
-          <section className="rounded-xl bg-white border border-slate-200 p-5 sm:p-6 space-y-3.5">
+          <section className={`${STUDIO_CARD} p-4 sm:p-6 space-y-3.5`}>
             <div className="flex flex-wrap items-baseline justify-between gap-2">
-              <h2 className="font-display font-bold text-lg text-slate-900">
+              <h2 className="font-display font-bold text-lg text-white">
                 Quick-Start Classroom Packs
               </h2>
-              <span className="text-xs text-slate-500">
+              <span className="text-xs text-slate-400">
                 Pre-fills puzzles, teams, theme, and wheel in one click
               </span>
             </div>
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5">
               {SAMPLE_PACKS.map((sample) => (
                 <button
                   key={sample.id}
@@ -537,10 +584,10 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({
                     onChangePack(sample.pack);
                     showTempNotice('success', `Loaded starter pack "${sample.pack.title}".`);
                   }}
-                  className="text-left p-4 rounded-xl bg-slate-50 hover:bg-amber-50/70 border border-slate-200 hover:border-amber-400 transition-colors cursor-pointer"
+                  className={`text-left min-h-[44px] p-3.5 rounded-xl bg-slate-950/75 border border-slate-800 hover:border-amber-400/60 hover:bg-amber-400/10 text-slate-200 hover:text-white cursor-pointer ${TOUCH_PRESS}`}
                 >
-                  <p className="font-display font-bold text-sm text-slate-900">{sample.label}</p>
-                  <p className="text-xs text-slate-600 mt-1">
+                  <p className="font-display font-bold text-sm text-white">{sample.label}</p>
+                  <p className="text-xs text-slate-400 mt-1">
                     {sample.pack.puzzles.length} puzzles · {sample.pack.teams.length} teams ·{' '}
                     {STAGE_THEMES[sample.pack.theme].name}
                   </p>
@@ -549,15 +596,15 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({
             </div>
           </section>
 
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 sm:gap-5 items-start">
             {/* Show Title & Age Level */}
-            <section className="lg:col-span-5 rounded-xl bg-white border border-slate-200 p-5 sm:p-6 space-y-5">
-              <h2 className="font-display font-bold text-lg text-slate-900">
-                Show Title & Grade Level
+            <section className={`lg:col-span-5 ${STUDIO_CARD} p-4 sm:p-6 space-y-5`}>
+              <h2 className="font-display font-bold text-lg text-white">
+                Show Title &amp; Grade Level
               </h2>
 
               <div className="space-y-1.5">
-                <label htmlFor="pack-title" className="block text-xs font-semibold text-slate-700">
+                <label htmlFor="pack-title" className={STUDIO_LABEL}>
                   TV Marquee Title
                 </label>
                 <input
@@ -567,14 +614,12 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({
                   onChange={(e) => onChangePack({ ...pack, title: e.target.value })}
                   maxLength={48}
                   placeholder="e.g., Grade 1 Phonics & Animals Show"
-                  className="w-full h-11 rounded-lg border border-slate-300 px-3.5 text-sm text-slate-900 focus:outline-none focus:border-indigo-500"
+                  className={`w-full px-3.5 ${STUDIO_INPUT}`}
                 />
               </div>
 
               <div className="space-y-2.5">
-                <span className="block text-xs font-semibold text-slate-700">
-                  Age Level Preset
-                </span>
+                <span className={STUDIO_LABEL}>Age Level Preset</span>
                 <div className="space-y-2">
                   {[
                     {
@@ -599,17 +644,23 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({
                         key={opt.id}
                         type="button"
                         onClick={() => updateAgePreset(opt.id)}
-                        className={`w-full text-left p-3 rounded-lg border transition-colors cursor-pointer ${
+                        className={`w-full text-left min-h-[44px] p-3 rounded-xl border cursor-pointer ${TOUCH_PRESS} ${
                           active
-                            ? 'bg-indigo-50 border-indigo-500 text-indigo-950'
-                            : 'bg-slate-50 border-slate-200 hover:border-slate-300 text-slate-800'
+                            ? 'bg-amber-400/15 border-amber-400 text-amber-200'
+                            : 'bg-slate-950/75 border-slate-800 hover:border-slate-600 text-slate-200'
                         }`}
                       >
-                        <div className="flex items-center justify-between">
+                        <div className="flex items-center justify-between gap-2">
                           <span className="font-semibold text-sm">{opt.label}</span>
-                          {active && <Check className="w-4 h-4 text-indigo-600" />}
+                          {active && <Check className="w-4 h-4 text-amber-300 shrink-0" />}
                         </div>
-                        <p className="text-xs text-slate-600 mt-0.5">{opt.desc}</p>
+                        <p
+                          className={`text-xs mt-0.5 ${
+                            active ? 'text-amber-200/80' : 'text-slate-400'
+                          }`}
+                        >
+                          {opt.desc}
+                        </p>
                       </button>
                     );
                   })}
@@ -618,14 +669,14 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({
             </section>
 
             {/* TV Stage Theme Picker */}
-            <section className="lg:col-span-7 rounded-xl bg-white border border-slate-200 p-5 sm:p-6 space-y-4">
+            <section className={`lg:col-span-7 ${STUDIO_CARD} p-4 sm:p-6 space-y-4`}>
               <div>
-                <h2 className="font-display font-bold text-lg text-slate-900">TV Stage Theme</h2>
-                <p className="text-xs text-slate-500 mt-0.5">
+                <h2 className="font-display font-bold text-lg text-white">TV Stage Theme</h2>
+                <p className="text-xs text-slate-400 mt-0.5">
                   Choose the illustrated TV game-show studio backdrop shown to students.
                 </p>
               </div>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                 {(Object.keys(STAGE_THEMES) as StageThemeId[]).map((themeId) => {
                   const theme = STAGE_THEMES[themeId];
                   const selected = pack.theme === themeId;
@@ -634,13 +685,13 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({
                       key={themeId}
                       type="button"
                       onClick={() => onChangePack({ ...pack, theme: themeId })}
-                      className={`group rounded-xl overflow-hidden border-2 text-left transition-all cursor-pointer ${
+                      className={`group rounded-2xl overflow-hidden border-2 text-left cursor-pointer ${TOUCH_PRESS} ${
                         selected
-                          ? 'border-indigo-600 ring-2 ring-indigo-200'
-                          : 'border-slate-200 hover:border-slate-400'
+                          ? 'border-amber-400 ring-2 ring-amber-400/30 bg-slate-900'
+                          : 'border-slate-800 hover:border-amber-400/40 bg-slate-900/70'
                       }`}
                     >
-                      <div className="aspect-video w-full bg-slate-900 overflow-hidden relative">
+                      <div className="aspect-video w-full bg-slate-950 overflow-hidden relative">
                         <img
                           src={theme.imageUrl}
                           alt={`${theme.name} stage preview`}
@@ -648,16 +699,20 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({
                           className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-200"
                         />
                         {selected && (
-                          <span className="absolute top-2.5 right-2.5 h-7 w-7 rounded-full bg-indigo-600 text-white flex items-center justify-center shadow-sm">
+                          <span className="absolute top-2.5 right-2.5 h-7 w-7 rounded-full bg-amber-400 text-slate-950 flex items-center justify-center shadow-lg shadow-slate-950/50">
                             <Check className="w-4 h-4" />
                           </span>
                         )}
                       </div>
-                      <div className="p-3 bg-white">
-                        <p className="font-display font-bold text-sm text-slate-900">
+                      <div
+                        className={`p-3 ${
+                          selected ? 'bg-amber-400/10' : 'bg-slate-950/75'
+                        }`}
+                      >
+                        <p className="font-display font-bold text-sm text-white">
                           {theme.name}
                         </p>
-                        <p className="text-xs text-slate-500 line-clamp-1 mt-0.5">
+                        <p className="text-xs text-slate-400 line-clamp-1 mt-0.5">
                           {theme.tagline}
                         </p>
                       </div>
@@ -672,15 +727,15 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({
 
       {/* TAB 2: TEAMS & RULES */}
       {activeTab === 'teams' && (
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 sm:gap-5 items-start">
           {/* Teams Editor */}
-          <section className="lg:col-span-7 rounded-xl bg-white border border-slate-200 p-5 sm:p-6 space-y-4">
-            <div className="flex items-center justify-between gap-3">
-              <div>
-                <h2 className="font-display font-bold text-lg text-slate-900">
+          <section className={`lg:col-span-7 ${STUDIO_CARD} p-4 sm:p-6 space-y-4`}>
+            <div className="flex items-start justify-between gap-3">
+              <div className="min-w-0">
+                <h2 className="font-display font-bold text-lg text-white">
                   Classroom Teams ({pack.teams.length}/4)
                 </h2>
-                <p className="text-xs text-slate-500">
+                <p className="text-xs text-slate-400">
                   Each team gets a colorful animated podium along the bottom of the TV stage.
                 </p>
               </div>
@@ -688,20 +743,17 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({
                 type="button"
                 disabled={pack.teams.length >= 4}
                 onClick={addTeam}
-                className="h-9 px-3.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 disabled:opacity-40 text-white text-xs font-semibold flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+                className={`shrink-0 min-h-[44px] px-3.5 rounded-xl bg-amber-400 border-2 border-amber-200 hover:bg-amber-300 disabled:opacity-40 disabled:active:scale-100 text-slate-950 text-xs font-bold flex items-center gap-1.5 whitespace-nowrap cursor-pointer ${TOUCH_PRESS}`}
               >
                 <Plus className="w-4 h-4" />
                 <span>Add Team</span>
               </button>
             </div>
 
-            <div className="space-y-3">
+            <div className="space-y-2.5">
               {pack.teams.map((team, idx) => (
-                <div
-                  key={team.id}
-                  className="p-4 rounded-xl bg-slate-50 border border-slate-200 space-y-3"
-                >
-                  <div className="flex items-center gap-3">
+                <div key={team.id} className={`${STUDIO_TILE} p-3 space-y-3`}>
+                  <div className="flex items-center gap-2.5 min-w-0">
                     <input
                       type="color"
                       aria-label={`Color for ${team.name}`}
@@ -714,7 +766,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({
                           ),
                         })
                       }
-                      className="h-10 w-10 rounded-lg border border-slate-300 cursor-pointer shrink-0 p-0.5 bg-white"
+                      className="h-11 w-11 rounded-xl border border-slate-700 bg-slate-950 cursor-pointer shrink-0 p-0.5"
                     />
                     <input
                       type="text"
@@ -729,49 +781,53 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({
                         })
                       }
                       placeholder={`Team ${idx + 1}`}
-                      className="flex-1 h-10 rounded-lg bg-white border border-slate-300 px-3.5 text-sm font-semibold text-slate-900 focus:outline-none focus:border-indigo-500"
+                      className={`flex-1 min-w-0 px-3 font-semibold ${STUDIO_INPUT}`}
                     />
                     <button
                       type="button"
                       disabled={pack.teams.length <= 1}
                       onClick={() => removeTeam(team.id)}
                       aria-label={`Remove ${team.name}`}
-                      className="h-10 w-10 rounded-lg border border-slate-200 bg-white hover:bg-rose-50 hover:text-rose-600 hover:border-rose-200 disabled:opacity-30 flex items-center justify-center text-slate-500 cursor-pointer shrink-0"
+                      className={`h-11 w-11 rounded-xl border border-slate-700 bg-slate-800 hover:bg-rose-950/60 hover:border-rose-500/60 hover:text-rose-300 disabled:opacity-30 flex items-center justify-center text-slate-300 cursor-pointer shrink-0 ${TOUCH_PRESS_SOFT}`}
                     >
                       <Trash2 className="w-4 h-4" />
                     </button>
                   </div>
 
                   {/* Quick Team Color Swatches */}
-                  <div className="flex items-center gap-2 flex-wrap">
-                    <span className="text-[11px] font-medium text-slate-500 mr-1">
-                      Quick colors:
+                  <div className="space-y-1">
+                    <span className="block text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                      Quick colors
                     </span>
-                    {TEAM_COLOR_SWATCHES.map((swatch) => {
-                      const isCurrent = team.color.toLowerCase() === swatch.toLowerCase();
-                      return (
-                        <button
-                          key={swatch}
-                          type="button"
-                          aria-label={`Set ${team.name} color to ${swatch}`}
-                          onClick={() =>
-                            onChangePack({
-                              ...pack,
-                              teams: pack.teams.map((t) =>
-                                t.id === team.id ? { ...t, color: swatch } : t
-                              ),
-                            })
-                          }
-                          className={`h-6 w-6 rounded-full flex items-center justify-center cursor-pointer transition-transform hover:scale-110 ${
-                            isCurrent ? 'ring-2 ring-offset-1 ring-slate-900' : ''
-                          }`}
-                        >
-                          <svg viewBox="0 0 24 24" className="w-6 h-6">
-                            <circle cx="12" cy="12" r="11" fill={swatch} />
-                          </svg>
-                        </button>
-                      );
-                    })}
+                    <div className="grid grid-cols-4 sm:grid-cols-8 gap-1 justify-items-center">
+                      {TEAM_COLOR_SWATCHES.map((swatch) => {
+                        const isCurrent = team.color.toLowerCase() === swatch.toLowerCase();
+                        return (
+                          <button
+                            key={swatch}
+                            type="button"
+                            aria-label={`Set ${team.name} color to ${swatch}`}
+                            onClick={() =>
+                              onChangePack({
+                                ...pack,
+                                teams: pack.teams.map((t) =>
+                                  t.id === team.id ? { ...t, color: swatch } : t
+                                ),
+                              })
+                            }
+                            className={`h-11 w-11 rounded-full flex items-center justify-center cursor-pointer ${TOUCH_PRESS_SOFT} ${
+                              isCurrent
+                                ? 'ring-2 ring-amber-400 ring-offset-2 ring-offset-slate-950'
+                                : ''
+                            }`}
+                          >
+                            <svg viewBox="0 0 24 24" className="w-8 h-8" aria-hidden="true">
+                              <circle cx="12" cy="12" r="11" fill={swatch} />
+                            </svg>
+                          </button>
+                        );
+                      })}
+                    </div>
                   </div>
                 </div>
               ))}
@@ -779,15 +835,15 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({
           </section>
 
           {/* Classroom Rules */}
-          <section className="lg:col-span-5 rounded-xl bg-white border border-slate-200 p-5 sm:p-6 space-y-5">
+          <section className={`lg:col-span-5 ${STUDIO_CARD} p-4 sm:p-6 space-y-4`}>
             <div className="flex items-center gap-2">
-              <Sliders className="w-4 h-4 text-indigo-600" />
-              <h2 className="font-display font-bold text-lg text-slate-900">Classroom Rules</h2>
+              <Sliders className="w-4 h-4 text-amber-400" />
+              <h2 className="font-display font-bold text-lg text-white">Classroom Rules</h2>
             </div>
 
-            <div className="space-y-4">
-              <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 space-y-3">
-                <label className="flex items-start gap-3 cursor-pointer">
+            <div className="space-y-3">
+              <div className={`${STUDIO_TILE} p-3.5 space-y-3`}>
+                <label className={`flex items-start gap-3 cursor-pointer min-h-[44px] ${TOUCH_PRESS_SOFT}`}>
                   <input
                     type="checkbox"
                     checked={!pack.freeVowels}
@@ -799,18 +855,18 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({
                         vowelCost: paid && pack.vowelCost <= 0 ? 150 : pack.vowelCost,
                       });
                     }}
-                    className="mt-1 h-4 w-4 rounded accent-indigo-600"
+                    className="mt-1 h-4 w-4 rounded accent-amber-400 shrink-0"
                   />
-                  <span className="text-sm text-slate-700">
-                    <strong className="block text-slate-900">Paid Vowels (A, E, I, O, U)</strong>
+                  <span className="text-sm text-slate-300">
+                    <strong className="block text-white">Paid Vowels (A, E, I, O, U)</strong>
                     Teams spend points to buy vowels. Vowels automatically lock when a team does not
                     have enough points.
                   </span>
                 </label>
 
                 {!pack.freeVowels && (
-                  <div className="pl-7 flex items-center gap-3 pt-1">
-                    <label htmlFor="vowel-cost" className="text-xs font-semibold text-slate-700">
+                  <div className="pl-7 flex flex-wrap items-center gap-2.5 pt-1">
+                    <label htmlFor="vowel-cost" className={STUDIO_LABEL}>
                       Vowel Cost (pts)
                     </label>
                     <input
@@ -826,39 +882,39 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({
                           vowelCost: Math.max(0, Number(e.target.value) || 0),
                         })
                       }
-                      className="w-24 h-9 rounded-lg bg-white border border-slate-300 px-3 text-sm font-mono font-bold tabular-nums text-slate-900"
+                      className="w-24 px-3 font-mono font-bold tabular-nums bg-slate-950 border border-slate-700 text-base text-white focus:outline-none focus:border-amber-400 rounded-xl min-h-[44px]"
                     />
                   </div>
                 )}
               </div>
 
-              <label className="flex items-start gap-3 p-4 rounded-xl bg-slate-50 border border-slate-200 cursor-pointer">
+              <label className={`flex items-start gap-3 p-3.5 rounded-xl bg-slate-950/75 border border-slate-800 cursor-pointer min-h-[44px] ${TOUCH_PRESS_SOFT}`}>
                 <input
                   type="checkbox"
                   checked={pack.autoRevealFirstLetter}
                   onChange={(e) =>
                     onChangePack({ ...pack, autoRevealFirstLetter: e.target.checked })
                   }
-                  className="mt-1 h-4 w-4 rounded accent-indigo-600"
+                  className="mt-1 h-4 w-4 rounded accent-amber-400 shrink-0"
                 />
-                <span className="text-sm text-slate-700">
-                  <strong className="block text-slate-900">Auto-Reveal First Letter</strong>
+                <span className="text-sm text-slate-300">
+                  <strong className="block text-white">Auto-Reveal First Letter</strong>
                   Opens the starting letter at the beginning of each round to help preschool &amp;
                   early readers.
                 </span>
               </label>
 
-              <label className="flex items-start gap-3 p-4 rounded-xl bg-slate-50 border border-slate-200 cursor-pointer">
+              <label className={`flex items-start gap-3 p-3.5 rounded-xl bg-slate-950/75 border border-slate-800 cursor-pointer min-h-[44px] ${TOUCH_PRESS_SOFT}`}>
                 <input
                   type="checkbox"
                   checked={pack.showClueByDefault}
                   onChange={(e) =>
                     onChangePack({ ...pack, showClueByDefault: e.target.checked })
                   }
-                  className="mt-1 h-4 w-4 rounded accent-indigo-600"
+                  className="mt-1 h-4 w-4 rounded accent-amber-400 shrink-0"
                 />
-                <span className="text-sm text-slate-700">
-                  <strong className="block text-slate-900">Show Teacher Clue on TV</strong>
+                <span className="text-sm text-slate-300">
+                  <strong className="block text-white">Show Teacher Clue on TV</strong>
                   Displays the kid-friendly hint ribbon under the puzzle board automatically.
                 </span>
               </label>
@@ -869,13 +925,13 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({
 
       {/* TAB 3: PUZZLE ROUNDS */}
       {activeTab === 'puzzles' && (
-        <section className="rounded-xl bg-white border border-slate-200 p-5 sm:p-6 space-y-5">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div>
-              <h2 className="font-display font-bold text-lg text-slate-900">
+        <section className={`${STUDIO_CARD} p-4 sm:p-6 space-y-4`}>
+          <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center justify-between gap-3">
+            <div className="min-w-0">
+              <h2 className="font-display font-bold text-lg text-white">
                 Puzzle Rounds ({pack.puzzles.length})
               </h2>
-              <p className="text-xs text-slate-500">
+              <p className="text-xs text-slate-400">
                 Keep phrases short (1–3 words) for preschool &amp; early elementary readers. Each
                 card previews how your phrase fits on the TV board.
               </p>
@@ -883,63 +939,58 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({
             <button
               type="button"
               onClick={addPuzzle}
-              className="h-10 px-4 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-semibold flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+              className={`shrink-0 min-h-[44px] px-4 rounded-xl bg-amber-400 border-2 border-amber-200 hover:bg-amber-300 text-slate-950 text-sm font-bold flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer ${TOUCH_PRESS}`}
             >
               <Plus className="w-4 h-4" />
               <span>Add Puzzle Round</span>
             </button>
           </div>
 
-          <div className="space-y-4">
+          <div className="space-y-3">
             {pack.puzzles.map((puzzle, index) => {
               const previewLines = wrapMiniBoardPhrase(puzzle.phrase);
               return (
-                <div
-                  key={puzzle.id}
-                  className="rounded-xl bg-slate-50 border border-slate-200 p-4 sm:p-5 space-y-4"
-                >
+                <div key={puzzle.id} className={`${STUDIO_TILE} p-3.5 sm:p-4 space-y-3.5`}>
                   <div className="flex items-center justify-between gap-2">
-                    <span className="font-display font-bold text-sm text-indigo-700">
+                    <span className="font-display font-bold text-sm text-amber-300">
                       Round {index + 1}
                     </span>
-                    <div className="flex items-center gap-1">
+                    <div className="flex items-center gap-1.5">
                       <button
                         type="button"
                         disabled={index === 0}
                         onClick={() => movePuzzle(index, -1)}
                         aria-label="Move round up"
-                        className="p-1.5 rounded-md bg-white border border-slate-200 text-slate-600 hover:bg-slate-100 disabled:opacity-30 cursor-pointer"
+                        className={`h-11 w-11 rounded-xl border border-slate-700 bg-slate-800 hover:bg-slate-700 text-slate-200 disabled:opacity-30 flex items-center justify-center cursor-pointer ${TOUCH_PRESS_SOFT}`}
                       >
-                        <ArrowUp className="w-3.5 h-3.5" />
+                        <ArrowUp className="w-4 h-4" />
                       </button>
                       <button
                         type="button"
                         disabled={index === pack.puzzles.length - 1}
                         onClick={() => movePuzzle(index, 1)}
                         aria-label="Move round down"
-                        className="p-1.5 rounded-md bg-white border border-slate-200 text-slate-600 hover:bg-slate-100 disabled:opacity-30 cursor-pointer"
+                        className={`h-11 w-11 rounded-xl border border-slate-700 bg-slate-800 hover:bg-slate-700 text-slate-200 disabled:opacity-30 flex items-center justify-center cursor-pointer ${TOUCH_PRESS_SOFT}`}
                       >
-                        <ArrowDown className="w-3.5 h-3.5" />
+                        <ArrowDown className="w-4 h-4" />
                       </button>
                       <button
                         type="button"
                         disabled={pack.puzzles.length <= 1}
                         onClick={() => removePuzzle(puzzle.id)}
                         aria-label="Delete round"
-                        className="p-1.5 rounded-md bg-white border border-slate-200 text-slate-500 hover:bg-rose-50 hover:text-rose-600 hover:border-rose-200 disabled:opacity-30 cursor-pointer"
+                        className={`h-11 w-11 rounded-xl border border-slate-700 bg-slate-800 hover:bg-rose-950/60 hover:border-rose-500/60 hover:text-rose-300 text-slate-400 disabled:opacity-30 flex items-center justify-center cursor-pointer ${TOUCH_PRESS_SOFT}`}
                       >
-                        <Trash2 className="w-3.5 h-3.5" />
+                        <Trash2 className="w-4 h-4" />
                       </button>
                     </div>
                   </div>
 
-                  <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-center">
-                    <div className="lg:col-span-7 space-y-3">
+                  <div className="grid grid-cols-1 lg:grid-cols-12 gap-3.5 items-center">
+                    <div className="lg:col-span-7 space-y-3 min-w-0">
                       <div className="grid grid-cols-1 sm:grid-cols-12 gap-3">
                         <div className="sm:col-span-5 space-y-1">
-                          <label className="block text-xs font-semibold text-slate-600">
-                            Category
-                          </label>
+                          <label className={STUDIO_LABEL}>Category</label>
                           <input
                             type="text"
                             value={puzzle.category}
@@ -948,13 +999,11 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({
                               updatePuzzle(puzzle.id, { category: e.target.value })
                             }
                             placeholder="e.g., Friendly Animal"
-                            className="w-full h-10 rounded-lg bg-white border border-slate-300 px-3 text-sm text-slate-900 focus:outline-none focus:border-indigo-500"
+                            className={`w-full px-3 ${STUDIO_INPUT}`}
                           />
                         </div>
                         <div className="sm:col-span-7 space-y-1">
-                          <label className="block text-xs font-semibold text-slate-600">
-                            Hidden Word / Phrase
-                          </label>
+                          <label className={STUDIO_LABEL}>Hidden Word / Phrase</label>
                           <input
                             type="text"
                             value={puzzle.phrase}
@@ -967,34 +1016,35 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({
                               })
                             }
                             placeholder="e.g., HAPPY DOG"
-                            className="w-full h-10 rounded-lg bg-white border border-slate-300 px-3 text-sm font-mono font-bold tracking-wide text-slate-900 focus:outline-none focus:border-indigo-500"
+                            className={`w-full px-3 font-mono font-bold tracking-wide ${STUDIO_INPUT}`}
                           />
                         </div>
                       </div>
 
                       <div className="space-y-1">
-                        <label className="block text-xs font-semibold text-slate-600">
-                          Kid-Friendly Clue (optional)
-                        </label>
+                        <label className={STUDIO_LABEL}>Kid-Friendly Clue (optional)</label>
                         <input
                           type="text"
                           value={puzzle.clue}
                           maxLength={85}
                           onChange={(e) => updatePuzzle(puzzle.id, { clue: e.target.value })}
                           placeholder="e.g., A furry friend that loves to wag its tail!"
-                          className="w-full h-9 rounded-lg bg-white border border-slate-300 px-3 text-sm text-slate-700 focus:outline-none focus:border-indigo-500"
+                          className={`w-full px-3 ${STUDIO_INPUT}`}
                         />
                       </div>
                     </div>
 
                     {/* Live Mini TV Board Tile Preview */}
-                    <div className="lg:col-span-5 rounded-xl bg-slate-900 border-2 border-amber-400/70 p-3.5 space-y-2">
+                    <div className="lg:col-span-5 rounded-xl bg-slate-950 border-2 border-amber-400/70 p-3 space-y-2 shadow-[0_0_24px_rgba(250,204,21,0.12)]">
                       <p className="text-[11px] font-display font-bold text-amber-300 uppercase tracking-wider text-center truncate">
                         {puzzle.category || 'CATEGORY'}
                       </p>
                       <div className="space-y-1.5 py-1">
                         {previewLines.map((line, lIdx) => (
-                          <div key={lIdx} className="flex items-center justify-center gap-1 flex-wrap">
+                          <div
+                            key={lIdx}
+                            className="flex items-center justify-center gap-1 flex-wrap"
+                          >
                             {line.split('').map((ch, cIdx) =>
                               ch === ' ' ? (
                                 <span key={cIdx} className="w-2.5" />
@@ -1021,28 +1071,26 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({
 
       {/* TAB 4: WHEEL BUILDER WITH LIVE SVG PREVIEW */}
       {activeTab === 'wheel' && (
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 sm:gap-5 items-start">
           {/* Left Sticky Live Wheel Preview */}
-          <aside className="lg:col-span-5 lg:sticky lg:top-24 rounded-xl bg-white border border-slate-200 p-5 sm:p-6 space-y-4">
+          <aside className={`lg:col-span-5 lg:sticky lg:top-24 ${STUDIO_CARD_GOLD} p-4 sm:p-6 space-y-4`}>
             <div className="text-center space-y-1">
-              <h2 className="font-display font-bold text-lg text-slate-900">
-                Live Wheel Preview
-              </h2>
-              <p className="text-xs text-slate-500">
+              <h2 className="font-display font-bold text-lg text-white">Live Wheel Preview</h2>
+              <p className="text-xs text-slate-400">
                 {pack.wedges.length} slices · Auto-contrast labels match your TV stage
               </p>
             </div>
 
             <WheelPreviewSvg wedges={pack.wedges} />
 
-            <div className="grid grid-cols-2 gap-2 pt-2 border-t border-slate-100">
+            <div className="grid grid-cols-2 gap-2 pt-3 border-t border-slate-800">
               <button
                 type="button"
                 onClick={() => {
                   onChangePack({ ...pack, wedges: PRESCHOOL_FRIENDLY_WEDGES });
                   showTempNotice('success', 'Applied Preschool-Friendly wheel slices.');
                 }}
-                className="h-9 px-3 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-semibold cursor-pointer whitespace-nowrap"
+                className={`min-h-[44px] px-3 rounded-xl bg-slate-800 border border-slate-700 hover:bg-slate-700 text-slate-100 text-xs font-bold whitespace-nowrap cursor-pointer ${TOUCH_PRESS}`}
               >
                 Preschool Preset
               </button>
@@ -1052,7 +1100,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({
                   onChangePack({ ...pack, wedges: CLASSIC_ELEMENTARY_WEDGES });
                   showTempNotice('success', 'Applied Classic Elementary wheel slices.');
                 }}
-                className="h-9 px-3 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-semibold cursor-pointer whitespace-nowrap"
+                className={`min-h-[44px] px-3 rounded-xl bg-slate-800 border border-slate-700 hover:bg-slate-700 text-slate-100 text-xs font-bold whitespace-nowrap cursor-pointer ${TOUCH_PRESS}`}
               >
                 Classic Preset
               </button>
@@ -1060,13 +1108,13 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({
           </aside>
 
           {/* Right Spacious Slice Editor */}
-          <section className="lg:col-span-7 rounded-xl bg-white border border-slate-200 p-5 sm:p-6 space-y-4">
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <div>
-                <h2 className="font-display font-bold text-lg text-slate-900">
+          <section className={`lg:col-span-7 ${STUDIO_CARD} p-4 sm:p-6 space-y-4`}>
+            <div className="flex items-start justify-between gap-3">
+              <div className="min-w-0">
+                <h2 className="font-display font-bold text-lg text-white">
                   Wheel Slices ({pack.wedges.length}/16)
                 </h2>
-                <p className="text-xs text-slate-500">
+                <p className="text-xs text-slate-400">
                   Use 6 to 16 slices. Colors and labels update the preview immediately.
                 </p>
               </div>
@@ -1074,7 +1122,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({
                 type="button"
                 disabled={pack.wedges.length >= 16}
                 onClick={addWedge}
-                className="h-9 px-3.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 disabled:opacity-40 text-white text-xs font-semibold flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+                className={`shrink-0 min-h-[44px] px-3.5 rounded-xl bg-amber-400 border-2 border-amber-200 hover:bg-amber-300 disabled:opacity-40 disabled:active:scale-100 text-slate-950 text-xs font-bold flex items-center gap-1.5 whitespace-nowrap cursor-pointer ${TOUCH_PRESS}`}
               >
                 <Plus className="w-4 h-4" />
                 <span>Add Slice</span>
@@ -1085,9 +1133,9 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({
               {pack.wedges.map((wedge, idx) => (
                 <div
                   key={wedge.id}
-                  className="flex flex-wrap sm:flex-nowrap items-center gap-2.5 p-3 rounded-xl bg-slate-50 border border-slate-200"
+                  className={`flex flex-wrap sm:flex-nowrap items-center gap-2.5 p-3 ${STUDIO_TILE}`}
                 >
-                  <span className="font-mono text-xs font-semibold text-slate-400 w-5 text-center shrink-0">
+                  <span className="font-mono text-xs font-bold text-slate-500 w-5 text-center shrink-0">
                     {idx + 1}
                   </span>
                   <input
@@ -1101,7 +1149,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({
                         textColor: getHexLuminance(nextColor) > 145 ? '#0F172A' : '#FFFFFF',
                       });
                     }}
-                    className="h-10 w-10 rounded-lg border border-slate-300 cursor-pointer shrink-0 p-0.5 bg-white"
+                    className="h-11 w-11 rounded-xl border border-slate-700 bg-slate-950 cursor-pointer shrink-0 p-0.5"
                   />
                   <input
                     type="text"
@@ -1109,7 +1157,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({
                     maxLength={12}
                     aria-label="Slice label"
                     onChange={(e) => updateWedge(wedge.id, { label: e.target.value })}
-                    className="flex-1 min-w-[110px] h-10 rounded-lg border border-slate-300 bg-white px-3 text-sm font-bold text-slate-900 focus:outline-none focus:border-indigo-500"
+                    className="flex-1 min-w-[120px] h-11 rounded-xl bg-slate-950 border border-slate-700 px-3 text-base font-bold text-white placeholder:text-slate-500 focus:outline-none focus:border-amber-400"
                   />
                   <select
                     aria-label="Slice action type"
@@ -1159,7 +1207,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({
                             : 0,
                       });
                     }}
-                    className="w-36 h-10 rounded-lg border border-slate-300 bg-white px-2.5 text-sm text-slate-800 focus:outline-none focus:border-indigo-500"
+                    className="w-full sm:w-36 h-11 rounded-xl bg-slate-950 border border-slate-700 px-2.5 text-base text-white focus:outline-none focus:border-amber-400"
                   >
                     {WEDGE_TYPE_OPTIONS.map((opt) => (
                       <option key={opt.value} value={opt.value}>
@@ -1184,7 +1232,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({
                           label: wedge.type === 'POINTS' ? `${val}` : wedge.label,
                         });
                       }}
-                      className="w-20 h-10 rounded-lg border border-slate-300 bg-white px-2.5 text-sm font-mono font-bold tabular-nums text-slate-900 focus:outline-none focus:border-indigo-500"
+                      className="w-24 h-11 rounded-xl bg-slate-950 border border-slate-700 px-2.5 text-base font-mono font-bold tabular-nums text-white focus:outline-none focus:border-amber-400"
                     />
                   )}
                   <button
@@ -1192,7 +1240,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({
                     disabled={pack.wedges.length <= 6}
                     onClick={() => removeWedge(wedge.id)}
                     aria-label="Remove wheel slice"
-                    className="h-10 w-10 rounded-lg border border-slate-200 bg-white text-slate-400 hover:bg-rose-50 hover:text-rose-600 hover:border-rose-200 disabled:opacity-30 flex items-center justify-center cursor-pointer shrink-0"
+                    className={`h-11 w-11 rounded-xl border border-slate-700 bg-slate-800 hover:bg-rose-950/60 hover:border-rose-500/60 hover:text-rose-300 text-slate-400 disabled:opacity-30 flex items-center justify-center cursor-pointer shrink-0 ${TOUCH_PRESS_SOFT}`}
                   >
                     <Trash2 className="w-4 h-4" />
                   </button>
