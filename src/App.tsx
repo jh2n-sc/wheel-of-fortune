@@ -83,11 +83,11 @@ export function App() {
             {/* Zone 1: Wordmark */}
             <span className="font-display font-bold text-lg sm:text-xl tracking-tight whitespace-nowrap shrink-0 flex items-center gap-2">
               <span className="inline-block w-2.5 h-2.5 rounded-full bg-amber-400 shadow-[0_0_10px_#facc15]" />
-              <span>Wheel of Fortune</span>
+              <span className="hidden sm:inline">Wheel of Fortune</span>
             </span>
 
             {/* Zone 2: Clean single-line links */}
-            <nav className="flex items-center gap-3.5 sm:gap-7 text-xs sm:text-sm font-semibold">
+            <nav className="flex items-center gap-3 sm:gap-7 text-xs sm:text-sm font-semibold">
               <button
                 type="button"
                 onClick={() => setActivePanel('create')}
