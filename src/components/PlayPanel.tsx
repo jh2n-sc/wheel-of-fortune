@@ -1116,6 +1116,27 @@ export const PlayPanel: React.FC<PlayPanelProps> = ({
     }
   };
 
+  // Leaving the stage while the browser is still in Fullscreen would strand the
+  // teacher on a locked black viewport, so the shell exits it before navigating.
+  const exitFullscreenBeforeNavigating = () => {
+    if (!document.fullscreenElement) return;
+    try {
+      document.exitFullscreen?.().catch(() => {});
+    } catch {
+      // Fullscreen can be unavailable inside embedded WebViews
+    }
+  };
+
+  const handleBackToMenu = () => {
+    exitFullscreenBeforeNavigating();
+    onBackToMenu?.();
+  };
+
+  const handleGoToCreate = () => {
+    exitFullscreenBeforeNavigating();
+    onGoToCreate();
+  };
+
   const handleTriggerSpin = useCallback(() => {
     if (isInputLocked || showStep !== 'READY_TO_SPIN' || stageViewMode !== 'WHEEL_ACTIVE') {
       return;
@@ -1896,7 +1917,7 @@ export const PlayPanel: React.FC<PlayPanelProps> = ({
     onToggleSound: onToggleSound,
     onToggleFullscreen: toggleFullscreen,
     onOpenJsonPicker: () => jsonInputRef.current?.click(),
-    onBackToCreate: onGoToCreate,
+    onBackToCreate: handleGoToCreate,
     onOpenTutorial: onGoToTutorial,
     onToggleSplitScreen: handleToggleSplitScreen,
     onOpenTvTab: handleOpenTvTab,
@@ -1928,7 +1949,7 @@ export const PlayPanel: React.FC<PlayPanelProps> = ({
     onOpenTvTab: handleOpenTvTab,
     onCopyTvUrl: handleCopyTvUrl,
     onOpenJsonPicker: () => jsonInputRef.current?.click(),
-    onBackToCreate: onGoToCreate,
+    onBackToCreate: handleGoToCreate,
   };
 
   const dragDropHandlers = {
@@ -2020,7 +2041,7 @@ export const PlayPanel: React.FC<PlayPanelProps> = ({
             onDisconnectRoom={handleDisconnectRoom}
             onOpenTutorial={onGoToTutorial}
             onSwitchToDesktopConsole={() => setPreferDesktopConsole(true)}
-            onBackToMenu={onBackToMenu}
+            onBackToMenu={handleBackToMenu}
           />
         ) : (
           <div className="absolute inset-0 select-none">
