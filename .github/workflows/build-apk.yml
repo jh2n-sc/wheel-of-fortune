@@ -72,7 +72,7 @@ jobs:
             exit 1
           fi
 
-          SAFE_VERSION="$(echo "${VERSION_NUMBER}" | tr -c 'A-Za-z0-9._-' '-')"
+          SAFE_VERSION="$(printf '%s' "${VERSION_NUMBER}" | tr -c 'A-Za-z0-9._-' '-')"
           APK_FILENAME="wheel-of-fortune-${SAFE_VERSION}-${APP_ID}.apk"
 
           echo "version_number=${VERSION_NUMBER}" >> "$GITHUB_OUTPUT"
@@ -99,13 +99,24 @@ jobs:
           distribution: 'temurin'
           java-version: '17'
 
-      - name: Setup Android SDK
-        uses: android-actions/setup-android@v3
-
-      - name: Install Android SDK 34 platform & build-tools
+      - name: Configure preinstalled Android SDK & install API 34
+        shell: bash
         run: |
-          yes | sdkmanager --licenses >/dev/null 2>&1 || true
-          sdkmanager "platforms;android-34" "build-tools;34.0.0"
+          ANDROID_SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          echo "ANDROID_HOME=${ANDROID_SDK}" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=${ANDROID_SDK}" >> "$GITHUB_ENV"
+
+          SDKMANAGER="$(ls -1 "${ANDROID_SDK}"/cmdline-tools/*/bin/sdkmanager 2>/dev/null | sort -V | tail -n 1)"
+          if [[ -z "${SDKMANAGER}" || ! -x "${SDKMANAGER}" ]]; then
+            echo "Could not find sdkmanager under ${ANDROID_SDK}/cmdline-tools" >&2
+            exit 1
+          fi
+          echo "Using sdkmanager: ${SDKMANAGER}"
+
+          set +o pipefail
+          yes | "${SDKMANAGER}" --sdk_root="${ANDROID_SDK}" --licenses >/dev/null 2>&1 || true
+          set -o pipefail
+          "${SDKMANAGER}" --sdk_root="${ANDROID_SDK}" "platforms;android-34" "build-tools;34.0.0"
 
       - name: Setup Gradle cache
         uses: gradle/actions/setup-gradle@v4
