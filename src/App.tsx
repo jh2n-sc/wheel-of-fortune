@@ -4,7 +4,6 @@ import { GamePack, downloadGamePackJson, parseGamePackJson } from './types/gameP
 import { CreatePanel } from './components/CreatePanel';
 import { PlayPanel } from './components/PlayPanel';
 import { TutorialDemoPanel } from './components/TutorialDemoPanel';
-import { MainMenuPanel } from './components/MainMenuPanel';
 import { LaunchTarget, SavedSettingsPanel } from './components/SavedSettingsPanel';
 import {
   SavedPackEntry,
@@ -21,9 +20,17 @@ import {
   subscribeAndroidDisplayChanges,
 } from './utils/presenterSync';
 import appLogoUrl from './assets/images/app_logo.jpg';
-import { Volume2, VolumeX } from 'lucide-react';
+import {
+  Gamepad2,
+  Layers,
+  Play,
+  SlidersHorizontal,
+  Tv,
+  Volume2,
+  VolumeX,
+} from 'lucide-react';
 
-type ActivePanel = 'menu' | 'create' | 'settings' | 'tutorial' | 'play';
+type ActivePanel = 'create' | 'settings' | 'tutorial' | 'play';
 
 const DRAFT_STORAGE_KEY = 'classroom_wof_pack_draft_v1';
 
@@ -45,10 +52,10 @@ export function App() {
     parsePresenterViewFromUrl()
   );
   const [initialRoom] = useState<string | null>(() => parsePresenterRoomFromUrl());
-  // Direct URL views (`?view=tv`, `?view=remote` / `?view=host`) bypass the
-  // Main Menu and land straight in the stage or teacher console.
+  // Normal launch opens straight into Create Game Studio; direct URL views
+  // (`?view=tv`, `?view=remote` / `?view=host`) jump directly to the Play stage.
   const [activePanel, setActivePanel] = useState<ActivePanel>(() =>
-    initialView === 'tv' || initialView === 'host' ? 'play' : 'menu'
+    initialView === 'tv' || initialView === 'host' ? 'play' : 'create'
   );
   const [gamePack, setGamePack] = useState<GamePack>(() => loadInitialPack());
   const [savedPacks, setSavedPacks] = useState<SavedPackEntry[]>(() => loadSavedPacks());
@@ -72,7 +79,7 @@ export function App() {
   }, [gamePack]);
 
   // Android native dual-screen: mirror the OS-level external display state so
-  // the menu and Load Settings screen can offer "Play on the other display".
+  // the studio and Saved Library can offer "Play on the other display".
   useEffect(
     () => subscribeAndroidDisplayChanges(setExternalDisplayConnected),
     []
@@ -137,17 +144,12 @@ export function App() {
   };
 
   const isPlay = activePanel === 'play';
-  // Create Game Studio, Load Settings, and Tutorial & Demo share the cohesive
-  // dark-navy TV game-show studio chrome; Main Menu paints its own full-screen surface.
-  const isStudio =
-    activePanel === 'create' || activePanel === 'settings' || activePanel === 'tutorial';
-  const showTopNav = !isPlay && activePanel !== 'menu';
 
-  const navLinkClass = (active: boolean) =>
-    `py-1.5 border-b-2 transition-colors whitespace-nowrap shrink-0 cursor-pointer select-none touch-manipulation ${
+  const dockItemClass = (active: boolean) =>
+    `relative min-h-[52px] rounded-[20px] flex flex-col items-center justify-center gap-0.5 px-2 text-[11px] font-semibold cursor-pointer select-none touch-manipulation active:scale-[0.94] transition-all duration-150 ${
       active
-        ? 'border-amber-400 text-amber-300'
-        : 'border-transparent text-slate-300 hover:text-white'
+        ? 'bg-amber-400/18 text-amber-200 ring-1 ring-amber-400/45 shadow-[0_0_18px_rgba(250,204,21,0.14)]'
+        : 'text-slate-400 hover:text-white hover:bg-white/5'
     }`;
 
   return (
@@ -155,68 +157,42 @@ export function App() {
       className={
         isPlay
           ? 'h-[100dvh] w-screen overflow-hidden bg-slate-950 text-slate-100'
-          : isStudio
-          ? 'min-h-[100dvh] flex flex-col transition-colors bg-slate-950 text-slate-100'
-          : 'min-h-[100dvh] flex flex-col transition-colors bg-slate-50 text-slate-900'
+          : 'min-h-[100dvh] flex flex-col bg-slate-950 text-slate-100'
       }
     >
-      {/* Game-App Studio Top Navigation Bar */}
-      {showTopNav && (
-        <header
-          className={`sticky top-0 z-30 border-b pt-[env(safe-area-inset-top)] backdrop-blur-md ${
-            isStudio
-              ? 'bg-slate-900/95 border-amber-400/25 text-slate-100 shadow-lg shadow-slate-950/50'
-              : 'bg-white/95 border-slate-200 text-slate-900'
-          }`}
-        >
-          <div className="mx-auto max-w-[1280px] px-3 sm:px-6 h-15 sm:h-16 flex items-center justify-between gap-3 sm:gap-8">
-            {/* Zone 1: Wordmark */}
-            <span className="font-display font-bold text-lg sm:text-xl tracking-tight whitespace-nowrap shrink-0 flex items-center gap-2">
+      {/* Slim Non-Sticky Top Brand Strip (No top nav links — navigation lives in the floating bottom dock) */}
+      {!isPlay && (
+        <header className="relative z-20 pt-[max(0.75rem,env(safe-area-inset-top))]">
+          <div className="mx-auto w-full max-w-[1200px] px-4 sm:px-6 h-14 flex items-center justify-between gap-3">
+            <div className="flex items-center gap-2.5 min-w-0">
               <img
                 src={appLogoUrl}
                 alt="Wheel of Fortune logo"
-                className="w-8 h-8 rounded-lg object-cover ring-1 ring-amber-400/60 shrink-0"
+                className="w-9 h-9 rounded-xl object-cover ring-1 ring-amber-400/55 shadow-md shadow-amber-500/10 shrink-0"
               />
-              <span className="hidden sm:inline">Wheel of Fortune</span>
-            </span>
+              <div className="min-w-0">
+                <span className="block font-display font-bold text-base sm:text-lg text-white tracking-tight leading-none truncate">
+                  Wheel of Fortune
+                </span>
+                <span className="block text-[11px] font-medium text-slate-400 leading-tight mt-0.5 truncate">
+                  Classroom Show Studio
+                </span>
+              </div>
+            </div>
 
-            {/* Zone 2: Clean single-line links */}
-            <nav className="flex items-center gap-3 sm:gap-6 text-xs sm:text-sm font-semibold">
-              <button
-                type="button"
-                onClick={() => setActivePanel('menu')}
-                className={navLinkClass(false)}
-              >
-                Menu
-              </button>
-              <button
-                type="button"
-                onClick={() => setActivePanel('create')}
-                className={navLinkClass(activePanel === 'create')}
-              >
-                Create
-              </button>
-              <button
-                type="button"
-                onClick={() => setActivePanel('settings')}
-                className={navLinkClass(activePanel === 'settings')}
-              >
-                Saved
-              </button>
-              <button
-                type="button"
-                onClick={() => setActivePanel('tutorial')}
-                className={navLinkClass(activePanel === 'tutorial')}
-              >
-                Demo
-              </button>
+            <div className="flex items-center gap-2 shrink-0">
+              {externalDisplayConnected && (
+                <span className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-full bg-emerald-950/80 border border-emerald-500/40 text-emerald-300 text-xs font-semibold">
+                  <Tv className="w-3.5 h-3.5" />
+                  <span>TV Ready</span>
+                </span>
+              )}
+
               <button
                 type="button"
                 onClick={toggleSound}
                 aria-label={soundEnabled ? 'Mute sound' : 'Enable sound'}
-                className={`flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer select-none touch-manipulation ${
-                  isStudio ? 'text-slate-300 hover:text-white' : 'text-slate-600 hover:text-slate-900'
-                }`}
+                className="min-h-[40px] px-3 rounded-full bg-slate-900/90 border border-white/10 hover:border-white/20 hover:bg-slate-800/90 text-slate-200 text-xs font-semibold flex items-center gap-1.5 cursor-pointer select-none touch-manipulation active:scale-[0.95] transition-all"
               >
                 {soundEnabled ? (
                   <Volume2 className="w-4 h-4 text-amber-400" />
@@ -225,35 +201,22 @@ export function App() {
                 )}
                 <span className="hidden sm:inline">{soundEnabled ? 'Sound On' : 'Muted'}</span>
               </button>
-            </nav>
-
-            {/* Zone 3: Primary Play Action */}
-            <div className="shrink-0">
-              <button
-                type="button"
-                onClick={() => {
-                  setPlayLaunchTarget(undefined);
-                  setActivePanel('play');
-                }}
-                className="px-3.5 sm:px-4 py-2 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-display font-bold text-xs sm:text-sm whitespace-nowrap shrink-0 cursor-pointer select-none touch-manipulation active:scale-[0.96] transition-transform duration-100 shadow-md shadow-amber-500/20"
-              >
-                Play Stage
-              </button>
             </div>
           </div>
         </header>
       )}
 
       {/* Main Active Panel */}
-      {activePanel === 'menu' ? (
-        <MainMenuPanel
-          savedPackCount={savedPacks.length}
-          externalDisplayConnected={externalDisplayConnected}
-          soundEnabled={soundEnabled}
-          onToggleSound={toggleSound}
-          onOpenDemo={() => setActivePanel('tutorial')}
-          onOpenCreate={() => setActivePanel('create')}
-          onOpenSavedSettings={() => setActivePanel('settings')}
+      {activePanel === 'create' ? (
+        <CreatePanel
+          pack={gamePack}
+          onChangePack={setGamePack}
+          onSaveToLibrary={handleSavePackToLibrary}
+          onPlayPack={(packToPlay) => {
+            setGamePack(packToPlay);
+            setPlayLaunchTarget(undefined);
+            setActivePanel('play');
+          }}
         />
       ) : activePanel === 'settings' ? (
         <SavedSettingsPanel
@@ -266,18 +229,7 @@ export function App() {
           onEditPack={handleEditSavedPack}
           onExportPack={downloadGamePackJson}
           onPlayPack={handlePlayFromSettings}
-          onBackToMenu={() => setActivePanel('menu')}
-        />
-      ) : activePanel === 'create' ? (
-        <CreatePanel
-          pack={gamePack}
-          onChangePack={setGamePack}
-          onSaveToLibrary={handleSavePackToLibrary}
-          onPlayPack={(packToPlay) => {
-            setGamePack(packToPlay);
-            setPlayLaunchTarget(undefined);
-            setActivePanel('play');
-          }}
+          onBackToMenu={() => setActivePanel('create')}
         />
       ) : activePanel === 'tutorial' ? (
         <TutorialDemoPanel
@@ -294,13 +246,70 @@ export function App() {
           onLoadPack={(loadedPack) => setGamePack(loadedPack)}
           onGoToCreate={() => setActivePanel('create')}
           onGoToTutorial={() => setActivePanel('tutorial')}
-          onBackToMenu={() => setActivePanel('menu')}
+          onBackToMenu={() => setActivePanel('create')}
           soundEnabled={soundEnabled}
           onToggleSound={toggleSound}
           initialPresenterMode={initialView}
           initialRoomCode={initialRoom}
           launchTarget={playLaunchTarget}
         />
+      )}
+
+      {/* Modern Floating Mobile-Style Bottom Navbar */}
+      {!isPlay && (
+        <nav
+          aria-label="Primary Navigation"
+          className="fixed bottom-[max(0.875rem,env(safe-area-inset-bottom))] left-1/2 -translate-x-1/2 z-40 w-[min(calc(100%-1.5rem),430px)] rounded-[28px] bg-slate-900/95 backdrop-blur-xl border border-white/12 p-1.5 shadow-[0_18px_48px_rgba(0,0,0,0.75)] ring-1 ring-amber-400/12"
+        >
+          <div className="grid grid-cols-4 gap-1">
+            <button
+              type="button"
+              onClick={() => setActivePanel('create')}
+              aria-current={activePanel === 'create' ? 'page' : undefined}
+              className={dockItemClass(activePanel === 'create')}
+            >
+              <SlidersHorizontal className="w-[18px] h-[18px]" />
+              <span>Create</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setActivePanel('settings')}
+              aria-current={activePanel === 'settings' ? 'page' : undefined}
+              className={dockItemClass(activePanel === 'settings')}
+            >
+              <Layers className="w-[18px] h-[18px]" />
+              <span>Saved</span>
+              {savedPacks.length > 0 && (
+                <span className="absolute top-1.5 right-3 min-w-[16px] h-4 px-1 rounded-full bg-amber-400 text-slate-950 font-mono text-[10px] font-bold flex items-center justify-center tabular-nums">
+                  {savedPacks.length}
+                </span>
+              )}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setActivePanel('tutorial')}
+              aria-current={activePanel === 'tutorial' ? 'page' : undefined}
+              className={dockItemClass(activePanel === 'tutorial')}
+            >
+              <Gamepad2 className="w-[18px] h-[18px]" />
+              <span>Demo</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                setPlayLaunchTarget(undefined);
+                setActivePanel('play');
+              }}
+              className="min-h-[52px] rounded-[20px] bg-gradient-to-b from-amber-300 to-amber-400 hover:from-amber-200 hover:to-amber-300 text-slate-950 font-display font-bold text-[12px] flex flex-col items-center justify-center gap-0.5 px-2 cursor-pointer select-none touch-manipulation active:scale-[0.94] transition-all duration-150 shadow-[0_0_24px_rgba(250,204,21,0.35)]"
+            >
+              <Play className="w-[18px] h-[18px] fill-current" />
+              <span>Play</span>
+            </button>
+          </div>
+        </nav>
       )}
     </div>
   );

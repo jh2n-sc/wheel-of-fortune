@@ -143,14 +143,14 @@ export const SavedSettingsPanel: React.FC<SavedSettingsPanelProps> = ({
   const selectedPack = selectedEntry?.pack ?? currentPack;
 
   return (
-    <main className="mx-auto w-full max-w-[1100px] px-3 sm:px-6 pt-4 sm:pt-6 space-y-4 sm:space-y-5 pb-[max(2rem,env(safe-area-inset-bottom))]">
+    <main className="mx-auto w-full max-w-[1100px] px-3 sm:px-6 pt-3 sm:pt-5 space-y-4 sm:space-y-5 pb-[max(7.5rem,calc(env(safe-area-inset-bottom)+6.5rem))]">
       {/* Header & Quick Library Actions */}
       <section className={`${PANEL_CARD_GOLD} p-4 sm:p-6 flex flex-col gap-4`}>
         <div className="flex items-start gap-3">
           <button
             type="button"
             onClick={onBackToMenu}
-            aria-label="Back to menu"
+            aria-label="Back to Create Game"
             className={`shrink-0 w-11 min-h-[44px] rounded-xl bg-slate-800 border border-slate-700 hover:bg-slate-700 text-slate-100 flex items-center justify-center cursor-pointer ${TOUCH_PRESS_SOFT}`}
           >
             <ArrowLeft className="w-5 h-5" />

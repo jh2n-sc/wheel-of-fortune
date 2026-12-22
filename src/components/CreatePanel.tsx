@@ -31,6 +31,7 @@ import {
   LayoutGrid,
   Disc,
   Play,
+  ChevronRight,
 } from 'lucide-react';
 
 interface CreatePanelProps {
@@ -42,15 +43,15 @@ interface CreatePanelProps {
 
 type StudioTab = 'show' | 'teams' | 'puzzles' | 'wheel';
 
-const SURFACE_PANEL =
-  'rounded-2xl bg-slate-900/90 border border-slate-800/90 shadow-xl shadow-slate-950/50';
+const GLASS_CARD =
+  'rounded-3xl bg-slate-900/75 backdrop-blur-md border border-white/8 shadow-2xl shadow-slate-950/60';
 const INPUT_FIELD =
-  'min-h-[44px] rounded-xl bg-slate-950 border border-slate-700/90 text-base text-white placeholder:text-slate-500 focus:outline-none focus:border-amber-400 focus:ring-2 focus:ring-amber-400/20 transition-colors';
+  'min-h-[44px] rounded-xl bg-slate-950 border border-slate-700/80 text-base text-white placeholder:text-slate-500 focus:outline-none focus:border-amber-400 focus:ring-2 focus:ring-amber-400/20 transition-colors';
 const FIELD_LABEL = 'block text-xs font-semibold text-slate-300';
 const TOUCH_PRESS =
   'select-none touch-manipulation active:scale-[0.97] transition-all duration-150';
 const TOUCH_PRESS_SOFT =
-  'select-none touch-manipulation active:scale-[0.96] transition-all duration-150';
+  'select-none touch-manipulation active:scale-[0.95] transition-all duration-150';
 
 const WEDGE_TYPE_OPTIONS: { value: WedgeType; label: string }[] = [
   { value: 'POINTS', label: 'Points' },
@@ -172,7 +173,7 @@ const WheelPreviewSvg: React.FC<{ wedges: WheelWedgeConfig[] }> = ({ wedges }) =
   return (
     <svg
       viewBox="0 0 360 360"
-      className="w-full max-w-[310px] mx-auto drop-shadow-[0_0_28px_rgba(250,204,21,0.22)] select-none"
+      className="w-full max-w-[300px] mx-auto drop-shadow-[0_0_32px_rgba(250,204,21,0.22)] select-none"
       role="img"
       aria-label={`Live preview of ${wedges.length}-slice classroom wheel`}
     >
@@ -272,6 +273,13 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({
   const [activeTab, setActiveTab] = useState<StudioTab>('show');
   const [notice, setNotice] = useState<{ type: 'success' | 'error'; text: string } | null>(
     null
+  );
+
+  const activeTheme = STAGE_THEMES[pack.theme];
+  const heroPuzzle = pack.puzzles[0];
+  const heroPuzzlePreview = useMemo(
+    () => (heroPuzzle ? wrapMiniBoardPhrase(heroPuzzle.phrase)[0] : 'WHEEL SHOW'),
+    [heroPuzzle]
   );
 
   const showTempNotice = (type: 'success' | 'error', text: string) => {
@@ -425,124 +433,192 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({
     onChangePack({ ...pack, wedges: pack.wedges.filter((w) => w.id !== id) });
   };
 
-  const tabs: { id: StudioTab; label: string; meta: string; icon: React.ReactNode }[] = [
+  const tabs: { id: StudioTab; label: string; count?: string; icon: React.ReactNode }[] = [
     {
       id: 'show',
       label: 'Show & Theme',
-      meta: STAGE_THEMES[pack.theme].name,
       icon: <Sparkles className="w-4 h-4" />,
     },
     {
       id: 'teams',
       label: 'Teams & Rules',
-      meta: `${pack.teams.length} teams · ${pack.freeVowels ? 'Free vowels' : `${pack.vowelCost} pts`}`,
+      count: `${pack.teams.length}`,
       icon: <Users className="w-4 h-4" />,
     },
     {
       id: 'puzzles',
       label: 'Puzzle Rounds',
-      meta: `${pack.puzzles.length} ${pack.puzzles.length === 1 ? 'round' : 'rounds'}`,
+      count: `${pack.puzzles.length}`,
       icon: <LayoutGrid className="w-4 h-4" />,
     },
     {
       id: 'wheel',
       label: 'Wheel Builder',
-      meta: `${pack.wedges.length} slices`,
+      count: `${pack.wedges.length}`,
       icon: <Disc className="w-4 h-4" />,
     },
   ];
 
   return (
     <div className="relative flex-1 overflow-x-hidden">
-      {/* Subtle TV Studio Ambient Spotlights matching Main Menu */}
+      {/* Subtle Ambient Studio Glow */}
       <div aria-hidden="true" className="pointer-events-none absolute inset-0 overflow-hidden">
-        <div className="absolute -left-28 -top-24 h-72 w-72 rounded-full bg-amber-400/8 blur-3xl" />
-        <div className="absolute right-0 top-20 h-64 w-64 rounded-full bg-indigo-500/10 blur-3xl" />
+        <div className="absolute -left-28 -top-16 h-80 w-80 rounded-full bg-amber-400/10 blur-3xl" />
+        <div className="absolute right-0 top-32 h-72 w-72 rounded-full bg-indigo-500/12 blur-3xl" />
       </div>
 
-      <main className="relative z-10 mx-auto w-full max-w-[1200px] px-4 sm:px-6 pt-6 sm:pt-8 space-y-6 pb-[max(2.5rem,env(safe-area-inset-bottom))]">
-        {/* Studio Header: Clean Hierarchy, 1 Focal Primary CTA */}
-        <section className="flex flex-col lg:flex-row lg:items-end justify-between gap-5 pb-5 border-b border-slate-800/90">
-          <div className="min-w-0 space-y-1.5">
-            <h1 className="font-display font-bold text-2xl sm:text-3xl text-white tracking-tight text-balance">
-              Create Game Studio
-            </h1>
-            <p className="text-sm text-slate-400 flex flex-wrap items-center gap-x-2 gap-y-1">
-              <span className="font-semibold text-slate-200 truncate max-w-[260px]">
-                {pack.title || 'Untitled Show'}
-              </span>
-              <span aria-hidden="true" className="text-slate-600">
-                ·
-              </span>
-              <span className="tabular-nums">
-                {pack.puzzles.length} {pack.puzzles.length === 1 ? 'puzzle' : 'puzzles'}
-              </span>
-              <span aria-hidden="true" className="text-slate-600">
-                ·
-              </span>
-              <span className="tabular-nums">
-                {pack.teams.length} {pack.teams.length === 1 ? 'team' : 'teams'}
-              </span>
-              <span aria-hidden="true" className="text-slate-600">
-                ·
-              </span>
-              <span>{STAGE_THEMES[pack.theme].name}</span>
-            </p>
+      <main className="relative z-10 mx-auto w-full max-w-[1200px] px-4 sm:px-6 pt-2 sm:pt-4 space-y-5 sm:space-y-6 pb-[max(7.5rem,calc(env(safe-area-inset-bottom)+6.5rem))]">
+        {/* Visual-First Live Stage Preview Hero */}
+        <section className="relative overflow-hidden rounded-[28px] border border-white/12 bg-slate-900 shadow-[0_22px_60px_rgba(0,0,0,0.6)]">
+          {/* Atmospheric Live Stage Backdrop */}
+          <div aria-hidden="true" className="absolute inset-0">
+            <img
+              src={activeTheme.imageUrl}
+              alt=""
+              referrerPolicy="no-referrer"
+              className="w-full h-full object-cover opacity-50 scale-[1.03]"
+            />
+            <div className="absolute inset-0 bg-gradient-to-r from-slate-950/95 via-slate-950/82 to-slate-950/50" />
+            <div className="absolute inset-0 bg-gradient-to-t from-slate-950/95 via-slate-950/20 to-slate-950/35" />
           </div>
 
-          <div className="flex flex-wrap items-center gap-2 shrink-0">
-            <input
-              ref={fileInputRef}
-              type="file"
-              accept=".json,application/json"
-              onChange={handleImportJson}
-              className="hidden"
-            />
-            <button
-              type="button"
-              onClick={() => fileInputRef.current?.click()}
-              className={`min-h-[44px] px-3.5 rounded-xl bg-slate-900 border border-slate-700/90 hover:bg-slate-800 hover:border-slate-600 text-slate-200 font-semibold text-sm flex items-center gap-2 whitespace-nowrap cursor-pointer ${TOUCH_PRESS}`}
-            >
-              <Upload className="w-4 h-4 text-slate-400" />
-              <span>Open .json</span>
-            </button>
+          <div className="relative z-10 p-5 sm:p-7 flex flex-col lg:flex-row lg:items-end justify-between gap-6">
+            {/* Left: Live Marquee & Mini Stage Strip */}
+            <div className="min-w-0 space-y-3.5 max-w-2xl">
+              <p className="text-[11px] font-bold uppercase tracking-[0.16em] text-amber-300/90">
+                Live Stage Preview · {activeTheme.name}
+              </p>
 
-            <button
-              type="button"
-              onClick={handleExportJson}
-              className={`min-h-[44px] px-3.5 rounded-xl bg-slate-900 border border-slate-700/90 hover:bg-slate-800 hover:border-slate-600 text-slate-200 font-semibold text-sm flex items-center gap-2 whitespace-nowrap cursor-pointer ${TOUCH_PRESS}`}
-            >
-              <Download className="w-4 h-4 text-sky-400" />
-              <span>Save .json</span>
-            </button>
+              <div className="space-y-1.5">
+                <h1 className="font-display font-bold text-2xl sm:text-4xl text-white tracking-tight leading-tight text-balance">
+                  {pack.title || 'Untitled Classroom Show'}
+                </h1>
+                <p className="text-xs sm:text-sm text-slate-300 flex flex-wrap items-center gap-x-2.5 gap-y-1">
+                  <span className="tabular-nums">
+                    {pack.puzzles.length} {pack.puzzles.length === 1 ? 'puzzle' : 'puzzles'}
+                  </span>
+                  <span aria-hidden="true" className="text-slate-500">
+                    ·
+                  </span>
+                  <span className="tabular-nums">
+                    {pack.teams.length} {pack.teams.length === 1 ? 'team' : 'teams'}
+                  </span>
+                  <span aria-hidden="true" className="text-slate-500">
+                    ·
+                  </span>
+                  <span>
+                    {pack.freeVowels ? 'Free vowels' : `Vowels ${pack.vowelCost} pts`}
+                  </span>
+                  <span aria-hidden="true" className="text-slate-500">
+                    ·
+                  </span>
+                  <span className="tabular-nums">{pack.wedges.length} wheel slices</span>
+                </p>
+              </div>
 
-            <button
-              type="button"
-              onClick={handleSaveToApp}
-              className={`min-h-[44px] px-3.5 rounded-xl bg-slate-900 border border-emerald-500/40 hover:bg-emerald-950/60 hover:border-emerald-400/60 text-emerald-200 font-semibold text-sm flex items-center gap-2 whitespace-nowrap cursor-pointer ${TOUCH_PRESS}`}
-            >
-              <BookmarkCheck className="w-4 h-4 text-emerald-400" />
-              <span>Save to App</span>
-            </button>
+              {/* Live Team Dots & Round 1 Tile Silhouette */}
+              <div className="flex flex-wrap items-center gap-3 pt-1">
+                <div className="flex items-center gap-1.5">
+                  {pack.teams.map((team) => (
+                    <span
+                      key={`hero-team-${team.id}`}
+                      title={team.name}
+                      className="inline-flex items-center gap-1.5 rounded-full bg-slate-950/75 backdrop-blur-sm border border-white/10 pl-1.5 pr-2.5 py-1 text-xs font-semibold text-slate-200"
+                    >
+                      <svg viewBox="0 0 12 12" className="w-2.5 h-2.5 shrink-0" aria-hidden="true">
+                        <circle cx="6" cy="6" r="6" fill={team.color} />
+                      </svg>
+                      <span className="truncate max-w-[92px]">{team.name}</span>
+                    </span>
+                  ))}
+                </div>
 
-            <button
-              type="button"
-              onClick={() => onPlayPack(pack)}
-              className={`min-h-[44px] px-5 rounded-xl bg-gradient-to-b from-amber-300 to-amber-400 hover:from-amber-200 hover:to-amber-300 text-slate-950 font-display font-bold text-sm flex items-center gap-2 whitespace-nowrap cursor-pointer shadow-[0_0_22px_rgba(250,204,21,0.28)] ${TOUCH_PRESS}`}
-            >
-              <Play className="w-4 h-4 fill-current" />
-              <span>Launch Show</span>
-            </button>
+                {heroPuzzle && (
+                  <div
+                    aria-hidden="true"
+                    className="hidden sm:flex items-center gap-1 rounded-xl bg-slate-950/75 backdrop-blur-sm border border-amber-400/30 px-2.5 py-1.5"
+                  >
+                    {heroPuzzlePreview
+                      .slice(0, 10)
+                      .split('')
+                      .map((ch, i) =>
+                        ch === ' ' ? (
+                          <span key={i} className="w-1.5" />
+                        ) : (
+                          <span
+                            key={i}
+                            className="w-4 h-5 rounded-[4px] bg-white/95 text-slate-950 font-display font-bold text-[10px] flex items-center justify-center"
+                          >
+                            {ch}
+                          </span>
+                        )
+                      )}
+                  </div>
+                )}
+              </div>
+            </div>
+
+            {/* Right: Focused Focal Launch CTA + Compact Frosted Action Bar */}
+            <div className="flex flex-col sm:flex-row lg:flex-col items-stretch sm:items-center lg:items-end gap-2.5 shrink-0">
+              <button
+                type="button"
+                onClick={() => onPlayPack(pack)}
+                className={`min-h-[48px] px-6 rounded-2xl bg-gradient-to-b from-amber-300 to-amber-400 hover:from-amber-200 hover:to-amber-300 text-slate-950 font-display font-bold text-base flex items-center justify-center gap-2 whitespace-nowrap cursor-pointer shadow-[0_0_28px_rgba(250,204,21,0.38)] ${TOUCH_PRESS}`}
+              >
+                <Play className="w-4 h-4 fill-current" />
+                <span>Launch Show</span>
+              </button>
+
+              <div className="flex items-center justify-between sm:justify-start gap-1 p-1 rounded-2xl bg-slate-950/75 backdrop-blur-md border border-white/10">
+                <input
+                  ref={fileInputRef}
+                  type="file"
+                  accept=".json,application/json"
+                  onChange={handleImportJson}
+                  className="hidden"
+                />
+                <button
+                  type="button"
+                  onClick={handleSaveToApp}
+                  className={`min-h-[44px] flex-1 sm:flex-none px-3 rounded-xl hover:bg-emerald-500/15 text-emerald-200 font-semibold text-xs flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer ${TOUCH_PRESS_SOFT}`}
+                >
+                  <BookmarkCheck className="w-4 h-4 text-emerald-400 shrink-0" />
+                  <span>Save to App</span>
+                </button>
+
+                <span aria-hidden="true" className="h-5 w-px bg-white/10 shrink-0" />
+
+                <button
+                  type="button"
+                  onClick={handleExportJson}
+                  className={`min-h-[44px] flex-1 sm:flex-none px-3 rounded-xl hover:bg-white/8 text-slate-200 font-semibold text-xs flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer ${TOUCH_PRESS_SOFT}`}
+                >
+                  <Download className="w-4 h-4 text-sky-400 shrink-0" />
+                  <span>Save .json</span>
+                </button>
+
+                <span aria-hidden="true" className="h-5 w-px bg-white/10 shrink-0" />
+
+                <button
+                  type="button"
+                  onClick={() => fileInputRef.current?.click()}
+                  className={`min-h-[44px] flex-1 sm:flex-none px-3 rounded-xl hover:bg-white/8 text-slate-200 font-semibold text-xs flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer ${TOUCH_PRESS_SOFT}`}
+                >
+                  <Upload className="w-4 h-4 text-slate-400 shrink-0" />
+                  <span>Open .json</span>
+                </button>
+              </div>
+            </div>
           </div>
         </section>
 
         {notice && (
           <div
             role="status"
-            className={`rounded-xl px-4 py-3 text-sm font-medium flex items-center gap-2.5 border ${
+            className={`rounded-2xl px-4 py-3 text-sm font-medium flex items-center gap-2.5 border ${
               notice.type === 'success'
-                ? 'bg-emerald-950/85 border-emerald-500/50 text-emerald-200'
-                : 'bg-rose-950/85 border-rose-500/50 text-rose-200'
+                ? 'bg-emerald-950/85 border-emerald-500/45 text-emerald-200'
+                : 'bg-rose-950/85 border-rose-500/45 text-rose-200'
             }`}
           >
             {notice.type === 'success' ? (
@@ -554,10 +630,10 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({
           </div>
         )}
 
-        {/* Unified Segmented Studio Deck */}
+        {/* Modern Sleek Horizontal Studio Section Switcher */}
         <nav
           aria-label="Game Studio Sections"
-          className="grid grid-cols-2 lg:grid-cols-4 gap-1.5 p-1.5 rounded-2xl bg-slate-900/90 border border-slate-800/90"
+          className="flex items-center gap-1.5 p-1.5 rounded-2xl bg-slate-900/80 backdrop-blur-md border border-white/8 overflow-x-auto"
         >
           {tabs.map((tab) => {
             const isSelected = activeTab === tab.id;
@@ -566,31 +642,27 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({
                 key={tab.id}
                 type="button"
                 onClick={() => setActiveTab(tab.id)}
-                className={`text-left min-h-[48px] px-3.5 py-2.5 rounded-xl cursor-pointer flex items-center gap-3 ${TOUCH_PRESS} ${
+                className={`flex-1 min-w-fit min-h-[46px] px-4 py-2 rounded-xl font-display font-bold text-sm flex items-center justify-center gap-2 whitespace-nowrap cursor-pointer ${TOUCH_PRESS} ${
                   isSelected
-                    ? 'bg-amber-400/15 text-amber-200 ring-1 ring-amber-400/55 shadow-sm'
-                    : 'text-slate-400 hover:bg-slate-800/70 hover:text-slate-100'
+                    ? 'bg-amber-400/16 text-amber-200 ring-1 ring-amber-400/50 shadow-[0_0_20px_rgba(250,204,21,0.12)]'
+                    : 'text-slate-400 hover:bg-white/5 hover:text-slate-100'
                 }`}
               >
-                <span
-                  className={`h-8 w-8 rounded-lg flex items-center justify-center shrink-0 ${
-                    isSelected ? 'bg-amber-400 text-slate-950' : 'bg-slate-800 text-slate-400'
-                  }`}
-                >
+                <span className={isSelected ? 'text-amber-300' : 'text-slate-500'}>
                   {tab.icon}
                 </span>
-                <span className="min-w-0">
-                  <span className="block font-display font-bold text-sm leading-tight truncate">
-                    {tab.label}
-                  </span>
+                <span>{tab.label}</span>
+                {tab.count && (
                   <span
-                    className={`block text-xs mt-0.5 truncate ${
-                      isSelected ? 'text-amber-300/85' : 'text-slate-500'
+                    className={`font-mono text-[11px] font-bold px-1.5 py-0.5 rounded-md tabular-nums ${
+                      isSelected
+                        ? 'bg-amber-400/20 text-amber-200'
+                        : 'bg-slate-800/90 text-slate-400'
                     }`}
                   >
-                    {tab.meta}
+                    {tab.count}
                   </span>
-                </span>
+                )}
               </button>
             );
           })}
@@ -598,14 +670,14 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({
 
         {/* TAB 1: SHOW & THEME */}
         {activeTab === 'show' && (
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 sm:gap-6 items-start">
             {/* Left Column: Show Identity, Age Level & Quick-Start Packs */}
-            <section className={`lg:col-span-5 ${SURFACE_PANEL} p-5 sm:p-6 space-y-6`}>
+            <section className={`lg:col-span-5 ${GLASS_CARD} p-5 sm:p-6 space-y-6`}>
               <div className="space-y-4">
                 <div>
-                  <h2 className="font-display font-bold text-lg text-white">Show Details</h2>
+                  <h2 className="font-display font-bold text-lg text-white">Show Identity</h2>
                   <p className="text-xs text-slate-400 mt-0.5">
-                    Set the marquee title and classroom difficulty preset.
+                    Name your broadcast and tune reading helpers for your grade level.
                   </p>
                 </div>
 
@@ -620,7 +692,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({
                     onChange={(e) => onChangePack({ ...pack, title: e.target.value })}
                     maxLength={48}
                     placeholder="e.g., Grade 1 Phonics & Animals Show"
-                    className={`w-full px-3.5 ${INPUT_FIELD}`}
+                    className={`w-full px-3.5 font-medium ${INPUT_FIELD}`}
                   />
                 </div>
 
@@ -650,17 +722,21 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({
                           key={opt.id}
                           type="button"
                           onClick={() => updateAgePreset(opt.id)}
-                          className={`w-full text-left min-h-[44px] px-3.5 py-2.5 rounded-xl border cursor-pointer ${TOUCH_PRESS} ${
+                          className={`w-full text-left min-h-[44px] px-4 py-3 rounded-2xl border cursor-pointer ${TOUCH_PRESS} ${
                             active
-                              ? 'bg-amber-400/12 border-amber-400/80 text-amber-100'
-                              : 'bg-slate-950/60 border-slate-800 hover:border-slate-700 text-slate-200'
+                              ? 'bg-amber-400/12 border-amber-400/75 text-amber-100 shadow-[0_0_20px_rgba(250,204,21,0.08)]'
+                              : 'bg-slate-950/60 border-white/6 hover:border-white/15 text-slate-200'
                           }`}
                         >
                           <div className="flex items-center justify-between gap-2">
                             <span className="font-semibold text-sm">{opt.label}</span>
-                            {active && <Check className="w-4 h-4 text-amber-300 shrink-0" />}
+                            {active && (
+                              <span className="h-5 w-5 rounded-full bg-amber-400 text-slate-950 flex items-center justify-center shrink-0">
+                                <Check className="w-3.5 h-3.5 stroke-[3]" />
+                              </span>
+                            )}
                           </div>
-                          <p className="text-xs text-slate-400 mt-0.5">{opt.desc}</p>
+                          <p className="text-xs text-slate-400 mt-0.5 leading-relaxed">{opt.desc}</p>
                         </button>
                       );
                     })}
@@ -668,49 +744,58 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({
                 </div>
               </div>
 
-              {/* Quick-Start Classroom Packs (clean hairline section, zero nested boxes) */}
-              <div className="pt-5 border-t border-slate-800/90 space-y-3">
+              {/* Quick-Start Classroom Packs */}
+              <div className="pt-5 border-t border-white/8 space-y-3">
                 <div>
                   <h3 className="font-display font-bold text-base text-white">
                     Quick-Start Classroom Packs
                   </h3>
                   <p className="text-xs text-slate-400 mt-0.5">
-                    Load a complete starter set of puzzles, teams, and wheel slices.
+                    Tap any starter kit to load ready-to-play puzzles, teams, and wheel slices.
                   </p>
                 </div>
                 <div className="space-y-2">
-                  {SAMPLE_PACKS.map((sample) => (
-                    <button
-                      key={sample.id}
-                      type="button"
-                      onClick={() => {
-                        onChangePack(sample.pack);
-                        showTempNotice('success', `Loaded starter pack "${sample.pack.title}".`);
-                      }}
-                      className={`w-full text-left min-h-[44px] px-3.5 py-2.5 rounded-xl bg-slate-950/70 border border-slate-800 hover:border-amber-400/50 hover:bg-slate-800/60 cursor-pointer flex items-center justify-between gap-3 ${TOUCH_PRESS}`}
-                    >
-                      <span className="min-w-0">
-                        <span className="block font-display font-bold text-sm text-white truncate">
-                          {sample.label}
+                  {SAMPLE_PACKS.map((sample) => {
+                    const thumb = STAGE_THEMES[sample.pack.theme].imageUrl;
+                    return (
+                      <button
+                        key={sample.id}
+                        type="button"
+                        onClick={() => {
+                          onChangePack(sample.pack);
+                          showTempNotice('success', `Loaded starter pack "${sample.pack.title}".`);
+                        }}
+                        className={`group w-full text-left min-h-[56px] p-2.5 rounded-2xl bg-slate-950/65 border border-white/6 hover:border-amber-400/45 hover:bg-slate-800/60 cursor-pointer flex items-center gap-3 ${TOUCH_PRESS}`}
+                      >
+                        <img
+                          src={thumb}
+                          alt=""
+                          referrerPolicy="no-referrer"
+                          className="w-12 h-9 rounded-xl object-cover shrink-0 ring-1 ring-white/10"
+                        />
+                        <span className="min-w-0 flex-1">
+                          <span className="block font-display font-bold text-sm text-white truncate">
+                            {sample.label}
+                          </span>
+                          <span className="block text-xs text-slate-400 mt-0.5 truncate">
+                            {sample.pack.puzzles.length} puzzles · {sample.pack.teams.length} teams ·{' '}
+                            {STAGE_THEMES[sample.pack.theme].name}
+                          </span>
                         </span>
-                        <span className="block text-xs text-slate-400 mt-0.5">
-                          {sample.pack.puzzles.length} puzzles · {sample.pack.teams.length} teams ·{' '}
-                          {STAGE_THEMES[sample.pack.theme].name}
-                        </span>
-                      </span>
-                      <span className="text-xs font-semibold text-amber-300 shrink-0">Load</span>
-                    </button>
-                  ))}
+                        <ChevronRight className="w-4 h-4 text-slate-500 group-hover:text-amber-300 shrink-0 transition-colors" />
+                      </button>
+                    );
+                  })}
                 </div>
               </div>
             </section>
 
             {/* Right Column: Visual TV Stage Theme Showcase */}
-            <section className={`lg:col-span-7 ${SURFACE_PANEL} p-5 sm:p-6 space-y-4`}>
+            <section className={`lg:col-span-7 ${GLASS_CARD} p-5 sm:p-6 space-y-4`}>
               <div>
                 <h2 className="font-display font-bold text-lg text-white">TV Stage Backdrop</h2>
                 <p className="text-xs text-slate-400 mt-0.5">
-                  Select the illustrated game-show studio displayed on the classroom TV.
+                  Choose the illustrated TV studio backdrop projected to your class.
                 </p>
               </div>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
@@ -724,8 +809,8 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({
                       onClick={() => onChangePack({ ...pack, theme: themeId })}
                       className={`group relative rounded-2xl overflow-hidden border-2 text-left cursor-pointer bg-slate-950 ${TOUCH_PRESS} ${
                         selected
-                          ? 'border-amber-400 shadow-[0_0_24px_rgba(250,204,21,0.2)]'
-                          : 'border-slate-800 hover:border-slate-600'
+                          ? 'border-amber-400 shadow-[0_0_28px_rgba(250,204,21,0.22)]'
+                          : 'border-white/8 hover:border-white/25'
                       }`}
                     >
                       <div className="aspect-video w-full bg-slate-950 overflow-hidden relative">
@@ -737,7 +822,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({
                         />
                         <div className="absolute inset-0 bg-gradient-to-t from-slate-950 via-slate-950/35 to-transparent" />
                         {selected && (
-                          <span className="absolute top-3 right-3 h-7 w-7 rounded-full bg-amber-400 text-slate-950 flex items-center justify-center shadow-md">
+                          <span className="absolute top-3 right-3 h-7 w-7 rounded-full bg-amber-400 text-slate-950 flex items-center justify-center shadow-lg">
                             <Check className="w-4 h-4 stroke-[3]" />
                           </span>
                         )}
@@ -760,9 +845,9 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({
 
         {/* TAB 2: TEAMS & RULES */}
         {activeTab === 'teams' && (
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 sm:gap-6 items-start">
             {/* Teams Editor + Live Mini Podium Preview */}
-            <section className={`lg:col-span-7 ${SURFACE_PANEL} p-5 sm:p-6 space-y-5`}>
+            <section className={`lg:col-span-7 ${GLASS_CARD} p-5 sm:p-6 space-y-5`}>
               <div className="flex items-start justify-between gap-3">
                 <div className="min-w-0">
                   <h2 className="font-display font-bold text-lg text-white">
@@ -784,16 +869,16 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({
               </div>
 
               {/* Mini TV Podium Preview Strip */}
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 p-3 rounded-xl bg-slate-950/90 border border-slate-800/80">
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 p-3 rounded-2xl bg-slate-950/85 border border-white/8">
                 {pack.teams.map((team, idx) => (
                   <div
                     key={`preview-${team.id}`}
-                    className="rounded-lg bg-slate-900 border border-slate-800 overflow-hidden text-center"
+                    className="rounded-xl bg-slate-900 border border-white/8 overflow-hidden text-center"
                   >
                     <svg viewBox="0 0 100 8" className="w-full h-2 block" preserveAspectRatio="none">
                       <rect x="0" y="0" width="100" height="8" fill={team.color} />
                     </svg>
-                    <div className="px-2 py-2">
+                    <div className="px-2 py-2.5">
                       <p className="font-display font-bold text-xs text-white truncate">
                         {team.name || `Team ${idx + 1}`}
                       </p>
@@ -805,7 +890,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({
                 ))}
               </div>
 
-              <div className="divide-y divide-slate-800/80">
+              <div className="divide-y divide-white/8">
                 {pack.teams.map((team, idx) => (
                   <div key={team.id} className="py-4 first:pt-1 last:pb-0 space-y-3">
                     <div className="flex items-center gap-2.5 min-w-0">
@@ -843,7 +928,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({
                         disabled={pack.teams.length <= 1}
                         onClick={() => removeTeam(team.id)}
                         aria-label={`Remove ${team.name}`}
-                        className={`h-11 w-11 rounded-xl border border-slate-800 bg-slate-950 hover:bg-rose-950/60 hover:border-rose-500/60 hover:text-rose-300 disabled:opacity-30 flex items-center justify-center text-slate-400 cursor-pointer shrink-0 ${TOUCH_PRESS_SOFT}`}
+                        className={`h-11 w-11 rounded-xl border border-white/8 bg-slate-950 hover:bg-rose-950/60 hover:border-rose-500/60 hover:text-rose-300 disabled:opacity-30 flex items-center justify-center text-slate-400 cursor-pointer shrink-0 ${TOUCH_PRESS_SOFT}`}
                       >
                         <Trash2 className="w-4 h-4" />
                       </button>
@@ -885,7 +970,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({
             </section>
 
             {/* Classroom Rules with Tactile Toggle Switches */}
-            <section className={`lg:col-span-5 ${SURFACE_PANEL} p-5 sm:p-6 space-y-5`}>
+            <section className={`lg:col-span-5 ${GLASS_CARD} p-5 sm:p-6 space-y-5`}>
               <div>
                 <h2 className="font-display font-bold text-lg text-white">Game Rules</h2>
                 <p className="text-xs text-slate-400 mt-0.5">
@@ -893,7 +978,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({
                 </p>
               </div>
 
-              <div className="divide-y divide-slate-800/80">
+              <div className="divide-y divide-white/8">
                 {/* Rule 1: Paid Vowels */}
                 <div className="py-4 first:pt-0 space-y-3">
                   <label className="flex items-start justify-between gap-4 cursor-pointer min-h-[44px]">
@@ -999,8 +1084,8 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({
 
         {/* TAB 3: PUZZLE ROUNDS */}
         {activeTab === 'puzzles' && (
-          <section className={`${SURFACE_PANEL} p-5 sm:p-6 space-y-5`}>
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-slate-800/80">
+          <section className={`${GLASS_CARD} p-5 sm:p-6 space-y-5`}>
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-white/8">
               <div className="min-w-0">
                 <h2 className="font-display font-bold text-lg text-white">
                   Puzzle Rounds ({pack.puzzles.length})
@@ -1020,11 +1105,14 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({
               </button>
             </div>
 
-            <div className="divide-y divide-slate-800/80">
+            <div className="space-y-4">
               {pack.puzzles.map((puzzle, index) => {
                 const previewLines = wrapMiniBoardPhrase(puzzle.phrase);
                 return (
-                  <div key={puzzle.id} className="py-5 first:pt-1 last:pb-0 space-y-4">
+                  <div
+                    key={puzzle.id}
+                    className="rounded-2xl bg-slate-950/60 border border-white/8 p-4 sm:p-5 space-y-4"
+                  >
                     <div className="flex items-center justify-between gap-2">
                       <span className="font-display font-bold text-base text-amber-300 tabular-nums">
                         Round {index + 1}
@@ -1035,7 +1123,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({
                           disabled={index === 0}
                           onClick={() => movePuzzle(index, -1)}
                           aria-label="Move round up"
-                          className={`h-10 w-10 rounded-xl border border-slate-800 bg-slate-950 hover:bg-slate-800 text-slate-300 disabled:opacity-30 flex items-center justify-center cursor-pointer ${TOUCH_PRESS_SOFT}`}
+                          className={`h-10 w-10 rounded-xl border border-white/8 bg-slate-900 hover:bg-slate-800 text-slate-300 disabled:opacity-30 flex items-center justify-center cursor-pointer ${TOUCH_PRESS_SOFT}`}
                         >
                           <ArrowUp className="w-4 h-4" />
                         </button>
@@ -1044,7 +1132,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({
                           disabled={index === pack.puzzles.length - 1}
                           onClick={() => movePuzzle(index, 1)}
                           aria-label="Move round down"
-                          className={`h-10 w-10 rounded-xl border border-slate-800 bg-slate-950 hover:bg-slate-800 text-slate-300 disabled:opacity-30 flex items-center justify-center cursor-pointer ${TOUCH_PRESS_SOFT}`}
+                          className={`h-10 w-10 rounded-xl border border-white/8 bg-slate-900 hover:bg-slate-800 text-slate-300 disabled:opacity-30 flex items-center justify-center cursor-pointer ${TOUCH_PRESS_SOFT}`}
                         >
                           <ArrowDown className="w-4 h-4" />
                         </button>
@@ -1053,7 +1141,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({
                           disabled={pack.puzzles.length <= 1}
                           onClick={() => removePuzzle(puzzle.id)}
                           aria-label="Delete round"
-                          className={`h-10 w-10 rounded-xl border border-slate-800 bg-slate-950 hover:bg-rose-950/60 hover:border-rose-500/60 hover:text-rose-300 text-slate-400 disabled:opacity-30 flex items-center justify-center cursor-pointer ${TOUCH_PRESS_SOFT}`}
+                          className={`h-10 w-10 rounded-xl border border-white/8 bg-slate-900 hover:bg-rose-950/60 hover:border-rose-500/60 hover:text-rose-300 text-slate-400 disabled:opacity-30 flex items-center justify-center cursor-pointer ${TOUCH_PRESS_SOFT}`}
                         >
                           <Trash2 className="w-4 h-4" />
                         </button>
@@ -1109,7 +1197,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({
                       </div>
 
                       {/* Illuminated Mini TV Puzzle Board Preview */}
-                      <div className="lg:col-span-5 rounded-2xl bg-slate-950 border-2 border-amber-400/60 p-4 space-y-2.5 shadow-[0_0_24px_rgba(250,204,21,0.1)]">
+                      <div className="lg:col-span-5 rounded-2xl bg-slate-950 border-2 border-amber-400/55 p-4 space-y-2.5 shadow-[0_0_24px_rgba(250,204,21,0.1)]">
                         <p className="text-xs font-display font-bold text-amber-300 tracking-wide text-center truncate">
                           {puzzle.category || 'Category'}
                         </p>
@@ -1145,10 +1233,10 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({
 
         {/* TAB 4: WHEEL BUILDER WITH LIVE SVG PREVIEW */}
         {activeTab === 'wheel' && (
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 sm:gap-6 items-start">
             {/* Left Sticky Live Wheel Preview */}
             <aside
-              className={`lg:col-span-5 lg:sticky lg:top-24 ${SURFACE_PANEL} p-5 sm:p-6 space-y-5`}
+              className={`lg:col-span-5 lg:sticky lg:top-6 ${GLASS_CARD} p-5 sm:p-6 space-y-5`}
             >
               <div className="text-center space-y-1">
                 <h2 className="font-display font-bold text-lg text-white">Live Wheel Preview</h2>
@@ -1159,14 +1247,14 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({
 
               <WheelPreviewSvg wedges={pack.wedges} />
 
-              <div className="grid grid-cols-2 gap-2.5 pt-4 border-t border-slate-800/80">
+              <div className="grid grid-cols-2 gap-2.5 pt-4 border-t border-white/8">
                 <button
                   type="button"
                   onClick={() => {
                     onChangePack({ ...pack, wedges: PRESCHOOL_FRIENDLY_WEDGES });
                     showTempNotice('success', 'Applied Preschool-Friendly wheel slices.');
                   }}
-                  className={`min-h-[44px] px-3 rounded-xl bg-slate-950 border border-slate-700 hover:bg-slate-800 hover:border-amber-400/50 text-slate-100 text-xs font-semibold whitespace-nowrap cursor-pointer ${TOUCH_PRESS}`}
+                  className={`min-h-[44px] px-3 rounded-xl bg-slate-950/90 border border-white/10 hover:bg-slate-800 hover:border-amber-400/50 text-slate-100 text-xs font-semibold whitespace-nowrap cursor-pointer ${TOUCH_PRESS}`}
                 >
                   Preschool Preset
                 </button>
@@ -1176,7 +1264,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({
                     onChangePack({ ...pack, wedges: CLASSIC_ELEMENTARY_WEDGES });
                     showTempNotice('success', 'Applied Classic Elementary wheel slices.');
                   }}
-                  className={`min-h-[44px] px-3 rounded-xl bg-slate-950 border border-slate-700 hover:bg-slate-800 hover:border-amber-400/50 text-slate-100 text-xs font-semibold whitespace-nowrap cursor-pointer ${TOUCH_PRESS}`}
+                  className={`min-h-[44px] px-3 rounded-xl bg-slate-950/90 border border-white/10 hover:bg-slate-800 hover:border-amber-400/50 text-slate-100 text-xs font-semibold whitespace-nowrap cursor-pointer ${TOUCH_PRESS}`}
                 >
                   Classic Preset
                 </button>
@@ -1184,8 +1272,8 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({
             </aside>
 
             {/* Right Clean Slice Editor */}
-            <section className={`lg:col-span-7 ${SURFACE_PANEL} p-5 sm:p-6 space-y-4`}>
-              <div className="flex items-start justify-between gap-3 pb-3 border-b border-slate-800/80">
+            <section className={`lg:col-span-7 ${GLASS_CARD} p-5 sm:p-6 space-y-4`}>
+              <div className="flex items-start justify-between gap-3 pb-3 border-b border-white/8">
                 <div className="min-w-0">
                   <h2 className="font-display font-bold text-lg text-white">
                     Wheel Slices ({pack.wedges.length}/16)
@@ -1205,7 +1293,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({
                 </button>
               </div>
 
-              <div className="divide-y divide-slate-800/70">
+              <div className="divide-y divide-white/8">
                 {pack.wedges.map((wedge, idx) => (
                   <div
                     key={wedge.id}
@@ -1316,7 +1404,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({
                       disabled={pack.wedges.length <= 6}
                       onClick={() => removeWedge(wedge.id)}
                       aria-label="Remove wheel slice"
-                      className={`h-11 w-11 rounded-xl border border-slate-800 bg-slate-950 hover:bg-rose-950/60 hover:border-rose-500/60 hover:text-rose-300 text-slate-400 disabled:opacity-30 flex items-center justify-center cursor-pointer shrink-0 ${TOUCH_PRESS_SOFT}`}
+                      className={`h-11 w-11 rounded-xl border border-white/8 bg-slate-950 hover:bg-rose-950/60 hover:border-rose-500/60 hover:text-rose-300 text-slate-400 disabled:opacity-30 flex items-center justify-center cursor-pointer shrink-0 ${TOUCH_PRESS_SOFT}`}
                     >
                       <Trash2 className="w-4 h-4" />
                     </button>
