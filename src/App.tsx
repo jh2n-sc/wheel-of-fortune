@@ -5,7 +5,10 @@ import { CreatePanel } from './components/CreatePanel';
 import { PlayPanel } from './components/PlayPanel';
 import { TutorialDemoPanel } from './components/TutorialDemoPanel';
 import { soundEngine } from './utils/sound';
-import { parsePresenterViewFromUrl } from './utils/presenterSync';
+import {
+  parsePresenterRoomFromUrl,
+  parsePresenterViewFromUrl,
+} from './utils/presenterSync';
 import { Volume2, VolumeX } from 'lucide-react';
 
 type ActivePanel = 'create' | 'tutorial' | 'play';
@@ -30,6 +33,7 @@ export function App() {
   const [initialView] = useState<'single' | 'tv' | 'host'>(() =>
     parsePresenterViewFromUrl()
   );
+  const [initialRoom] = useState<string | null>(() => parsePresenterRoomFromUrl());
   const [gamePack, setGamePack] = useState<GamePack>(() => loadInitialPack());
   const [soundEnabled, setSoundEnabled] = useState(true);
 
@@ -60,27 +64,36 @@ export function App() {
     <div
       className={
         isPlay
-          ? 'h-screen w-screen overflow-hidden bg-slate-950 text-slate-100'
-          : 'min-h-screen flex flex-col transition-colors bg-slate-50 text-slate-900'
+          ? 'h-[100dvh] w-screen overflow-hidden bg-slate-950 text-slate-100'
+          : activePanel === 'create'
+          ? 'min-h-[100dvh] flex flex-col transition-colors bg-slate-950 text-slate-100'
+          : 'min-h-[100dvh] flex flex-col transition-colors bg-slate-50 text-slate-900'
       }
     >
-      {/* Strict 3-Zone Top Navigation Bar */}
+      {/* Game-App Studio Top Navigation Bar */}
       {!isPlay && (
-        <header className="sticky top-0 z-30 border-b bg-white/95 border-slate-200 text-slate-900">
-          <div className="mx-auto max-w-[1280px] px-4 sm:px-6 h-16 flex items-center justify-between gap-8">
-            {/* Zone 1: Single text element wordmark */}
-            <span className="font-display font-bold text-xl tracking-tight whitespace-nowrap shrink-0">
-              Wheel of Fortune
+        <header
+          className={`sticky top-0 z-30 border-b pt-[env(safe-area-inset-top)] backdrop-blur-md ${
+            activePanel === 'create'
+              ? 'bg-slate-900/95 border-amber-400/25 text-slate-100 shadow-lg shadow-slate-950/50'
+              : 'bg-white/95 border-slate-200 text-slate-900'
+          }`}
+        >
+          <div className="mx-auto max-w-[1280px] px-3 sm:px-6 h-15 sm:h-16 flex items-center justify-between gap-3 sm:gap-8">
+            {/* Zone 1: Wordmark */}
+            <span className="font-display font-bold text-lg sm:text-xl tracking-tight whitespace-nowrap shrink-0 flex items-center gap-2">
+              <span className="inline-block w-2.5 h-2.5 rounded-full bg-amber-400 shadow-[0_0_10px_#facc15]" />
+              <span>Wheel of Fortune</span>
             </span>
 
-            {/* Zone 2: Clean single-line text links */}
-            <nav className="flex items-center gap-5 sm:gap-8 text-sm font-semibold">
+            {/* Zone 2: Clean single-line links */}
+            <nav className="flex items-center gap-3.5 sm:gap-7 text-xs sm:text-sm font-semibold">
               <button
                 type="button"
                 onClick={() => setActivePanel('create')}
-                className={`py-1 border-b-2 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                className={`py-1.5 border-b-2 transition-colors whitespace-nowrap shrink-0 cursor-pointer select-none touch-manipulation ${
                   activePanel === 'create'
-                    ? 'border-indigo-600 text-indigo-600'
+                    ? 'border-amber-400 text-amber-300'
                     : 'border-transparent text-slate-600 hover:text-slate-900'
                 }`}
               >
@@ -89,43 +102,54 @@ export function App() {
               <button
                 type="button"
                 onClick={() => setActivePanel('tutorial')}
-                className={`py-1 border-b-2 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                className={`py-1.5 border-b-2 transition-colors whitespace-nowrap shrink-0 cursor-pointer select-none touch-manipulation ${
                   activePanel === 'tutorial'
                     ? 'border-indigo-600 text-indigo-600'
+                    : activePanel === 'create'
+                    ? 'border-transparent text-slate-300 hover:text-white'
                     : 'border-transparent text-slate-600 hover:text-slate-900'
                 }`}
               >
-                Tutorial &amp; Demo
+                Demo
               </button>
               <button
                 type="button"
                 onClick={() => setActivePanel('play')}
-                className="py-1 border-b-2 border-transparent text-slate-600 hover:text-slate-900 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                className={`py-1.5 border-b-2 border-transparent transition-colors whitespace-nowrap shrink-0 cursor-pointer select-none touch-manipulation ${
+                  activePanel === 'create'
+                    ? 'text-slate-300 hover:text-white'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
               >
                 Play
               </button>
               <button
                 type="button"
                 onClick={toggleSound}
-                className="flex items-center gap-1.5 text-slate-600 hover:text-slate-900 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                aria-label={soundEnabled ? 'Mute sound' : 'Enable sound'}
+                className={`flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer select-none touch-manipulation ${
+                  activePanel === 'create'
+                    ? 'text-slate-300 hover:text-white'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
               >
                 {soundEnabled ? (
-                  <Volume2 className="w-4 h-4 text-amber-500" />
+                  <Volume2 className="w-4 h-4 text-amber-400" />
                 ) : (
-                  <VolumeX className="w-4 h-4 text-slate-400" />
+                  <VolumeX className="w-4 h-4 text-slate-500" />
                 )}
                 <span className="hidden sm:inline">{soundEnabled ? 'Sound On' : 'Muted'}</span>
               </button>
             </nav>
 
-            {/* Zone 3: 1 Primary Action */}
+            {/* Zone 3: Primary Play Action */}
             <div className="shrink-0">
               <button
                 type="button"
                 onClick={() => setActivePanel('play')}
-                className="px-4 py-2 rounded-lg bg-amber-400 hover:bg-amber-300 text-slate-950 font-display font-bold text-xs sm:text-sm whitespace-nowrap shrink-0 cursor-pointer transition-colors"
+                className="px-3.5 sm:px-4 py-2 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-display font-bold text-xs sm:text-sm whitespace-nowrap shrink-0 cursor-pointer select-none touch-manipulation active:scale-[0.96] transition-transform duration-100 shadow-md shadow-amber-500/20"
               >
-                Go to TV Stage
+                Play Stage
               </button>
             </div>
           </div>
@@ -157,6 +181,7 @@ export function App() {
           soundEnabled={soundEnabled}
           onToggleSound={toggleSound}
           initialPresenterMode={initialView}
+          initialRoomCode={initialRoom}
         />
       )}
     </div>

@@ -1,4 +1,5 @@
 import Phaser from 'phaser';
+import QRCode from 'qrcode';
 import { ALPHABET, MASCOT_OWL_URL, STAGE_THEMES, VOWELS } from '../data/presets';
 import { PuzzleItem, StageThemeId, TeamConfig, WheelWedgeConfig } from '../types/gamePack';
 import { soundEngine } from '../utils/sound';
@@ -19,6 +20,13 @@ export type StageViewMode =
   | 'LETTERS_ACTIVE'
   | 'SWINGING_TO_WHEEL'
   | 'ROUND_SOLVED';
+
+export interface TvPairingPayload {
+  visible: boolean;
+  roomCode: string;
+  joinUrl: string;
+  statusText?: string;
+}
 
 export interface StageStatePayload {
   packTitle: string;
@@ -44,6 +52,7 @@ export interface StageStatePayload {
   hostMenu?: HostMenuOverlayState;
   hideHostMenuButton?: boolean;
   roundRevealOnly?: boolean;
+  tvPairing?: TvPairingPayload;
 }
 
 export interface SceneCallbacks {
@@ -206,6 +215,11 @@ export class ClassroomWheelScene extends Phaser.Scene {
   private bannerHideTimer?: Phaser.Time.TimerEvent;
   private victoryContainer?: Phaser.GameObjects.Container;
 
+  // TV Phone-Pairing QR card (auto-hides once teacher phone connects)
+  private tvPairingContainer?: Phaser.GameObjects.Container;
+  private tvPairingKey = '';
+  private tvPairingRenderToken = 0;
+
   constructor(callbacks: SceneCallbacks) {
     super({ key: 'ClassroomWheelScene' });
     this.callbacks = callbacks;
@@ -236,6 +250,7 @@ export class ClassroomWheelScene extends Phaser.Scene {
     this.podiumsContainer = this.add.container(640, 652).setDepth(12);
     this.bannerContainer = this.add.container(STAGE_CX, STAGE_CY).setDepth(28).setAlpha(0);
     this.victoryContainer = this.add.container(STAGE_CX, 380).setDepth(36).setAlpha(0);
+    this.tvPairingContainer = this.add.container(146, 398).setDepth(42).setVisible(false).setAlpha(0);
 
     // Chasing carnival/TV marquee bulbs timer (warm gold chase idle, rainbow party wave while spinning!)
     const rainbowPalette = [0xfef08a, 0x38bdf8, 0xf472b6, 0x4ade80, 0xfacc15, 0xc084fc];
@@ -268,6 +283,7 @@ export class ClassroomWheelScene extends Phaser.Scene {
       this.hostMenuOverlay = new HostMenuOverlay(this, this.callbacks.hostMenuCallbacks);
     }
     this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => {
+      this.tvPairingRenderToken += 1;
       this.hostMenuOverlay?.destroy();
       this.hostMenuOverlay = undefined;
     });
@@ -1089,6 +1105,154 @@ export class ClassroomWheelScene extends Phaser.Scene {
         this.hostMenuOverlay?.sync(next.hostMenu);
       }
     }
+
+    // 11. TV Phone-Pairing QR card (pure Phaser, auto-hides once phone connects)
+    this.syncTvPairingCard(next.tvPairing);
+  }
+
+  private syncTvPairingCard(pairing?: TvPairingPayload) {
+    const container = this.tvPairingContainer;
+    if (!container) return;
+
+    const visible = Boolean(pairing?.visible && pairing.roomCode && pairing.joinUrl);
+    const nextKey = visible
+      ? `${pairing!.roomCode}|${pairing!.joinUrl}|${pairing!.statusText ?? ''}`
+      : '';
+
+    if (nextKey === this.tvPairingKey) return;
+    this.tvPairingKey = nextKey;
+    const token = ++this.tvPairingRenderToken;
+    this.tweens.killTweensOf(container);
+
+    if (!visible) {
+      if (!container.visible) {
+        container.removeAll(true);
+        return;
+      }
+      if (this.prefersReducedMotion()) {
+        container.removeAll(true);
+        container.setVisible(false).setAlpha(0);
+      } else {
+        this.tweens.add({
+          targets: container,
+          alpha: 0,
+          scale: 0.92,
+          duration: 220,
+          ease: 'Quad.easeIn',
+          onComplete: () => {
+            if (token !== this.tvPairingRenderToken) return;
+            container.removeAll(true);
+            container.setVisible(false).setScale(1);
+          },
+        });
+      }
+      return;
+    }
+
+    const roomCode = pairing!.roomCode;
+    const joinUrl = pairing!.joinUrl;
+    const statusText = pairing!.statusText ?? 'Waiting for phone…';
+    const qrCanvas = document.createElement('canvas');
+
+    void QRCode.toCanvas(qrCanvas, joinUrl, {
+      width: 176 * STAGE_RENDER_SCALE,
+      margin: 2,
+      errorCorrectionLevel: 'M',
+      color: {
+        dark: '#0F172A',
+        light: '#FFFFFF',
+      },
+    })
+      .then(() => {
+        if (!this.isSceneReady || token !== this.tvPairingRenderToken || !this.tvPairingContainer) {
+          return;
+        }
+        const texKey = 'tv_pairing_qr_tex';
+        if (this.textures.exists(texKey)) {
+          this.textures.remove(texKey);
+        }
+        this.textures.addCanvas(texKey, qrCanvas);
+
+        const c = this.tvPairingContainer;
+        c.removeAll(true);
+
+        const cardW = 232;
+        const cardH = 312;
+        const bg = this.add.graphics();
+        bg.fillStyle(0x020617, 0.42);
+        bg.fillRoundedRect(-cardW / 2 + 4, -cardH / 2 + 6, cardW, cardH, 22);
+        bg.fillStyle(0x0f172a, 0.95);
+        bg.fillRoundedRect(-cardW / 2, -cardH / 2, cardW, cardH, 22);
+        bg.lineStyle(3, 0xfacc15, 0.95);
+        bg.strokeRoundedRect(-cardW / 2, -cardH / 2, cardW, cardH, 22);
+        bg.lineStyle(1, 0xffffff, 0.18);
+        bg.strokeRoundedRect(-cardW / 2 + 6, -cardH / 2 + 6, cardW - 12, cardH - 12, 16);
+
+        // High-contrast white frame behind the QR code for easy phone scanning
+        bg.fillStyle(0xffffff, 1);
+        bg.fillRoundedRect(-94, -104, 188, 188, 14);
+        c.add(bg);
+
+        const title = this.addText(0, -134, 'SCAN WITH PHONE', {
+          fontFamily: 'Fredoka, system-ui, sans-serif',
+          fontSize: '18px',
+          fontStyle: 'bold',
+          color: '#FACC15',
+          align: 'center',
+        }).setOrigin(0.5);
+
+        const subtitle = this.addText(0, -114, 'Teacher Remote Menu', {
+          fontFamily: '"Plus Jakarta Sans", system-ui, sans-serif',
+          fontSize: '11px',
+          fontStyle: 'bold',
+          color: '#CBD5E1',
+          align: 'center',
+        }).setOrigin(0.5);
+
+        const qrImg = this.add.image(0, -10, texKey).setDisplaySize(176, 176);
+
+        const codeBg = this.add.graphics();
+        codeBg.fillStyle(0x1e293b, 1);
+        codeBg.fillRoundedRect(-84, 94, 168, 34, 10);
+        codeBg.lineStyle(1.5, 0xfacc15, 0.85);
+        codeBg.strokeRoundedRect(-84, 94, 168, 34, 10);
+
+        const codeLabel = this.addText(0, 111, `ROOM  ${roomCode}`, {
+          fontFamily: '"JetBrains Mono", monospace',
+          fontSize: '17px',
+          fontStyle: 'bold',
+          color: '#FFFFFF',
+          align: 'center',
+        }).setOrigin(0.5);
+
+        const status = this.addText(0, 141, statusText, {
+          fontFamily: '"Plus Jakarta Sans", system-ui, sans-serif',
+          fontSize: '11px',
+          fontStyle: 'bold',
+          color: '#94A3B8',
+          align: 'center',
+        }).setOrigin(0.5);
+
+        c.add([title, subtitle, qrImg, codeBg, codeLabel, status]);
+
+        const wasHidden = !c.visible;
+        c.setVisible(true);
+        if (wasHidden && !this.prefersReducedMotion()) {
+          c.setAlpha(0).setScale(0.92);
+          this.tweens.add({
+            targets: c,
+            alpha: 1,
+            scale: 1,
+            duration: 260,
+            ease: 'Back.easeOut',
+          });
+        } else {
+          c.setAlpha(1).setScale(1);
+        }
+      })
+      .catch(() => {
+        // Ignore QR generation errors
+      });
   }
 
   private addText(

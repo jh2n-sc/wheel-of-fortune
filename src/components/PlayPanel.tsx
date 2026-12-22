@@ -17,6 +17,7 @@ import {
 } from '../phaser/HostMenuOverlay';
 import { PhaserStage, PhaserStageHandle } from './PhaserStage';
 import { HostConsoleStage } from './HostConsoleStage';
+import { MobileHostRemote } from './MobileHostRemote';
 import type {
   HostConsoleCallbacks,
   HostConsoleStageHandle,
@@ -24,14 +25,18 @@ import type {
 } from './HostConsoleStage';
 import { soundEngine } from '../utils/sound';
 import {
+  buildHostRemoteUrl,
   buildTvScreenUrl,
   createCommandId,
   createPresenterSyncBridge,
+  getOrCreateTvRoomCode,
+  normalizeRoomCode,
 } from '../utils/presenterSync';
 import type {
   PresenterEffect,
   PresenterSyncBridge,
   PresenterSyncMessage,
+  PresenterSyncStatus,
   PresenterViewMode,
   SyncedGameSnapshot,
 } from '../utils/presenterSync';
@@ -44,6 +49,7 @@ interface PlayPanelProps {
   soundEnabled: boolean;
   onToggleSound: () => void;
   initialPresenterMode?: 'single' | 'tv' | 'host';
+  initialRoomCode?: string | null;
 }
 
 type ShowStep = 'READY_TO_SPIN' | 'SPINNING' | 'PICK_LETTER' | 'ROUND_SOLVED';
@@ -68,6 +74,7 @@ export const PlayPanel: React.FC<PlayPanelProps> = ({
   soundEnabled,
   onToggleSound,
   initialPresenterMode = 'single',
+  initialRoomCode = null,
 }) => {
   const stageRef = useRef<PhaserStageHandle | null>(null);
   const consoleRef = useRef<HostConsoleStageHandle | null>(null);
@@ -82,13 +89,29 @@ export const PlayPanel: React.FC<PlayPanelProps> = ({
   const syncBridgeRef = useRef<PresenterSyncBridge | null>(null);
   const revisionRef = useRef(0);
   const lastTvSeenRef = useRef(0);
+  const lastHostSeenRef = useRef(0);
   const pendingRemoteSpinIdRef = useRef<string | null>(null);
   const soloSpinTimerRef = useRef<number | null>(null);
   const remoteSpinTimeoutRef = useRef<number | null>(null);
   const handleSpinCompleteRef = useRef<(wedge: WheelWedgeConfig) => void>(() => {});
   const syncMessageHandlerRef = useRef<(msg: PresenterSyncMessage) => void>(() => {});
+  const broadcastSnapshotRef = useRef<() => void>(() => {});
 
   const [presenterMode, setPresenterMode] = useState<PresenterViewMode>(initialPresenterMode);
+  const [roomCode, setRoomCode] = useState<string | null>(() =>
+    initialPresenterMode === 'tv' ? getOrCreateTvRoomCode() : normalizeRoomCode(initialRoomCode)
+  );
+  const [syncStatus, setSyncStatus] = useState<PresenterSyncStatus>('idle');
+  const [hostConnected, setHostConnected] = useState(false);
+  const [isMobileViewport, setIsMobileViewport] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return false;
+    const isExplicitRemote = new URLSearchParams(window.location.search).get('view') === 'remote';
+    if (isExplicitRemote) return true;
+    return Boolean(
+      window.matchMedia?.('(max-width: 900px), (pointer: coarse) and (max-width: 1100px)').matches
+    );
+  });
+  const [preferDesktopConsole, setPreferDesktopConsole] = useState(false);
   const [roundIndex, setRoundIndex] = useState(0);
   const [teams, setTeams] = useState<StageTeamState[]>(() =>
     pack.teams.map((t) => ({ ...t, score: 0 }))
@@ -1146,7 +1169,7 @@ export const PlayPanel: React.FC<PlayPanelProps> = ({
   }, []);
 
   const handleCopyTvUrl = useCallback(() => {
-    const url = buildTvScreenUrl();
+    const url = buildTvScreenUrl(roomCode);
     try {
       const write = navigator.clipboard?.writeText(url);
       if (write) {
@@ -1161,7 +1184,54 @@ export const PlayPanel: React.FC<PlayPanelProps> = ({
     } catch {
       showLoadNotice('err', 'Could not copy the TV Screen URL.');
     }
+  }, [roomCode, showLoadNotice]);
+
+  const handleConnectRoom = useCallback(
+    (code: string) => {
+      const cleaned = normalizeRoomCode(code);
+      if (!cleaned) return;
+      setTvConnected(false);
+      lastTvSeenRef.current = 0;
+      setRoomCode(cleaned);
+      showLoadNotice('ok', `Connecting to TV Room ${cleaned}…`);
+      try {
+        const url = new URL(window.location.href);
+        url.searchParams.set('view', 'host');
+        url.searchParams.set('room', cleaned);
+        window.history.replaceState(null, '', url.toString());
+      } catch {
+        // Ignore history restrictions
+      }
+    },
+    [showLoadNotice]
+  );
+
+  const handleDisconnectRoom = useCallback(() => {
+    setRoomCode(null);
+    setTvConnected(false);
+    lastTvSeenRef.current = 0;
+    showLoadNotice('ok', 'Disconnected from TV room.');
+    try {
+      const url = new URL(window.location.href);
+      url.searchParams.delete('room');
+      window.history.replaceState(null, '', url.toString());
+    } catch {
+      // Ignore history restrictions
+    }
   }, [showLoadNotice]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || !window.matchMedia) return;
+    if (new URLSearchParams(window.location.search).get('view') === 'remote') {
+      setIsMobileViewport(true);
+      return;
+    }
+    const mq = window.matchMedia('(max-width: 900px), (pointer: coarse) and (max-width: 1100px)');
+    const update = () => setIsMobileViewport(mq.matches);
+    update();
+    mq.addEventListener('change', update);
+    return () => mq.removeEventListener('change', update);
+  }, []);
 
   // TV-side effect playback for Host actions.
   const applyRemoteEffect = (effect: PresenterEffect) => {
@@ -1259,9 +1329,11 @@ export const PlayPanel: React.FC<PlayPanelProps> = ({
     if (!bridge) return;
 
     if (presenterModeRef.current === 'tv') {
+      lastHostSeenRef.current = Date.now();
+      setHostConnected(true);
       switch (msg.type) {
         case 'HOST_HELLO':
-          // A Host tab appeared (or reloaded): announce ourselves immediately.
+          // A Host tab or Teacher Phone appeared (or reloaded): announce ourselves immediately.
           bridge.post({
             type: 'TV_HELLO',
             senderId: bridge.senderId,
@@ -1315,10 +1387,27 @@ export const PlayPanel: React.FC<PlayPanelProps> = ({
     }
   };
   syncMessageHandlerRef.current = handleSyncMessage;
+  broadcastSnapshotRef.current = broadcastSnapshot;
 
-  // Presenter sync bridge lifecycle: hellos, heartbeats, and the TV watchdog.
+  // Presenter sync bridge lifecycle: BroadcastChannel + WebRTC P2P rooms + native Android hook.
   useEffect(() => {
-    const bridge = createPresenterSyncBridge((msg) => syncMessageHandlerRef.current(msg));
+    const activeRole = presenterMode === 'tv' ? 'tv' : 'host';
+    const bridge = createPresenterSyncBridge(
+      (msg) => syncMessageHandlerRef.current(msg),
+      {
+        role: activeRole,
+        roomCode,
+        onStatusChange: (status) => setSyncStatus(status),
+        onPeerOpen: () => {
+          if (presenterModeRef.current === 'tv') {
+            bridge.post({ type: 'TV_HELLO', senderId: bridge.senderId, timestamp: Date.now() });
+          } else {
+            bridge.post({ type: 'HOST_HELLO', senderId: bridge.senderId, timestamp: Date.now() });
+            broadcastSnapshotRef.current();
+          }
+        },
+      }
+    );
     syncBridgeRef.current = bridge;
 
     let helloTimer: number | null = null;
@@ -1329,10 +1418,18 @@ export const PlayPanel: React.FC<PlayPanelProps> = ({
         bridge.post({ type: 'TV_HELLO', senderId: bridge.senderId, timestamp: Date.now() });
       postHello();
       helloTimer = window.setInterval(postHello, 2000);
-    } else {
-      bridge.post({ type: 'HOST_HELLO', senderId: bridge.senderId, timestamp: Date.now() });
       watchdogTimer = window.setInterval(() => {
-        if (lastTvSeenRef.current > 0 && Date.now() - lastTvSeenRef.current > 5500) {
+        if (lastHostSeenRef.current > 0 && Date.now() - lastHostSeenRef.current > 10000) {
+          setHostConnected(false);
+        }
+      }, 2000);
+    } else {
+      const postHostHello = () =>
+        bridge.post({ type: 'HOST_HELLO', senderId: bridge.senderId, timestamp: Date.now() });
+      postHostHello();
+      helloTimer = window.setInterval(postHostHello, 3000);
+      watchdogTimer = window.setInterval(() => {
+        if (lastTvSeenRef.current > 0 && Date.now() - lastTvSeenRef.current > 6500) {
           setTvConnected(false);
         }
       }, 1500);
@@ -1353,7 +1450,7 @@ export const PlayPanel: React.FC<PlayPanelProps> = ({
       bridge.destroy();
       if (syncBridgeRef.current === bridge) syncBridgeRef.current = null;
     };
-  }, [presenterMode]);
+  }, [presenterMode, roomCode]);
 
   // Broadcast the authoritative snapshot whenever match state changes.
   useEffect(() => {
@@ -1566,9 +1663,28 @@ export const PlayPanel: React.FC<PlayPanelProps> = ({
   ]);
 
   // TV / split-screen right pane: same stage state with the Host Menu button hidden.
+  // Standalone TV mode (`?view=tv`) shows a pure-Phaser QR code pairing card
+  // until a teacher phone/host connects, then hides it automatically.
   const tvStageState: StageStatePayload = useMemo(
-    () => ({ ...stageState, hideHostMenuButton: true }),
-    [stageState]
+    () => ({
+      ...stageState,
+      hideHostMenuButton: true,
+      tvPairing:
+        presenterMode === 'tv' && roomCode
+          ? {
+              visible: !hostConnected,
+              roomCode,
+              joinUrl: buildHostRemoteUrl(roomCode),
+              statusText:
+                syncStatus === 'reconnecting'
+                  ? 'Reconnecting room…'
+                  : syncStatus === 'error'
+                  ? 'Local / same-browser ready'
+                  : 'Scan to open phone menu',
+            }
+          : undefined,
+    }),
+    [hostConnected, presenterMode, roomCode, stageState, syncStatus]
   );
 
   const hostConsoleState: HostConsoleState = useMemo(
@@ -1742,7 +1858,7 @@ export const PlayPanel: React.FC<PlayPanelProps> = ({
   const hiddenTvLink = (
     <a
       ref={tvLinkRef}
-      href="?view=tv"
+      href={roomCode ? `?view=tv&room=${roomCode}` : '?view=tv'}
       target="_blank"
       rel="noopener noreferrer"
       className="hidden"
@@ -1755,7 +1871,7 @@ export const PlayPanel: React.FC<PlayPanelProps> = ({
   // zero visible HTML, zero keyboard, zero Host Menu.
   if (presenterMode === 'tv') {
     return (
-      <div className="relative w-screen h-screen overflow-hidden bg-slate-950 select-none">
+      <div className="relative w-screen h-[100dvh] overflow-hidden bg-slate-950 select-none">
         <PhaserStage
           ref={stageRef}
           stageState={tvStageState}
@@ -1774,24 +1890,42 @@ export const PlayPanel: React.FC<PlayPanelProps> = ({
     );
   }
 
-  // Mode 3a — Teacher Laptop Console (`?view=host`).
+  // Mode 3a — Teacher Console (`?view=host` / `?view=remote`):
+  // On phones & narrow/touch screens, renders the thumb-friendly MobileHostRemote;
+  // on desktop laptops, renders the 2x HiDPI Phaser HostConsoleStage.
   if (presenterMode === 'host') {
+    const useMobileRemote = isMobileViewport && !preferDesktopConsole;
     return (
       <div
         ref={fullscreenContainerRef}
         {...dragDropHandlers}
-        className="relative w-screen h-screen overflow-hidden bg-slate-950 text-slate-100 select-none"
+        className="relative w-screen h-[100dvh] overflow-hidden bg-slate-950 text-slate-100"
       >
         {hiddenJsonInput}
         {hiddenTvLink}
-        <div className="absolute inset-0">
-          <HostConsoleStage
-            ref={consoleRef}
+        {useMobileRemote ? (
+          <MobileHostRemote
             consoleState={hostConsoleState}
             callbacks={hostConsoleCallbacks}
-            compact={false}
+            puzzles={pack.puzzles}
+            roomCode={roomCode}
+            syncStatus={syncStatus}
+            onJumpToRound={(idx) => loadRound(idx)}
+            onConnectRoom={handleConnectRoom}
+            onDisconnectRoom={handleDisconnectRoom}
+            onOpenTutorial={onGoToTutorial}
+            onSwitchToDesktopConsole={() => setPreferDesktopConsole(true)}
           />
-        </div>
+        ) : (
+          <div className="absolute inset-0 select-none">
+            <HostConsoleStage
+              ref={consoleRef}
+              consoleState={hostConsoleState}
+              callbacks={hostConsoleCallbacks}
+              compact={false}
+            />
+          </div>
+        )}
       </div>
     );
   }
