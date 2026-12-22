@@ -30,7 +30,10 @@ import {
   createCommandId,
   createPresenterSyncBridge,
   getOrCreateTvRoomCode,
+  isAndroidExternalDisplayConnected,
+  isAndroidNativeBridgePresent,
   normalizeRoomCode,
+  subscribeAndroidDisplayChanges,
 } from '../utils/presenterSync';
 import type {
   PresenterEffect,
@@ -66,6 +69,17 @@ function computePackSignature(pack: GamePack): string {
     .join(',')}`;
 }
 
+// Android native dual-screen: when the Capacitor bridge reports an external
+// display already attached on mount, boot straight into host mode with the
+// mobile remote instead of the single-screen stage.
+function shouldBootAndroidDualScreen(initialMode: 'single' | 'tv' | 'host'): boolean {
+  return (
+    initialMode !== 'tv' &&
+    isAndroidNativeBridgePresent() &&
+    isAndroidExternalDisplayConnected()
+  );
+}
+
 export const PlayPanel: React.FC<PlayPanelProps> = ({
   pack,
   onLoadPack,
@@ -97,7 +111,9 @@ export const PlayPanel: React.FC<PlayPanelProps> = ({
   const syncMessageHandlerRef = useRef<(msg: PresenterSyncMessage) => void>(() => {});
   const broadcastSnapshotRef = useRef<() => void>(() => {});
 
-  const [presenterMode, setPresenterMode] = useState<PresenterViewMode>(initialPresenterMode);
+  const [presenterMode, setPresenterMode] = useState<PresenterViewMode>(() =>
+    shouldBootAndroidDualScreen(initialPresenterMode) ? 'host' : initialPresenterMode
+  );
   const [roomCode, setRoomCode] = useState<string | null>(() =>
     initialPresenterMode === 'tv' ? getOrCreateTvRoomCode() : normalizeRoomCode(initialRoomCode)
   );
@@ -105,6 +121,7 @@ export const PlayPanel: React.FC<PlayPanelProps> = ({
   const [hostConnected, setHostConnected] = useState(false);
   const [isMobileViewport, setIsMobileViewport] = useState<boolean>(() => {
     if (typeof window === 'undefined') return false;
+    if (shouldBootAndroidDualScreen(initialPresenterMode)) return true;
     const isExplicitRemote = new URLSearchParams(window.location.search).get('view') === 'remote';
     if (isExplicitRemote) return true;
     return Boolean(
@@ -144,7 +161,9 @@ export const PlayPanel: React.FC<PlayPanelProps> = ({
   const [isHostMenuOpen, setIsHostMenuOpen] = useState(false);
   const [stageViewMode, setStageViewMode] = useState<StageViewMode>('WHEEL_ACTIVE');
   const [isLetterResolving, setIsLetterResolving] = useState(false);
-  const [tvConnected, setTvConnected] = useState(false);
+  const [tvConnected, setTvConnected] = useState<boolean>(() =>
+    shouldBootAndroidDualScreen(initialPresenterMode)
+  );
   const [remoteSoundEnabled, setRemoteSoundEnabled] = useState(soundEnabled);
   const [loadNotice, setLoadNotice] = useState<{ type: 'ok' | 'err'; text: string } | null>(
     null
@@ -1227,7 +1246,15 @@ export const PlayPanel: React.FC<PlayPanelProps> = ({
       return;
     }
     const mq = window.matchMedia('(max-width: 900px), (pointer: coarse) and (max-width: 1100px)');
-    const update = () => setIsMobileViewport(mq.matches);
+    const update = () => {
+      // Android native dual-screen: while an external display is attached the
+      // phone/tablet is the controller, so it always keeps the mobile remote.
+      if (isAndroidNativeBridgePresent() && isAndroidExternalDisplayConnected()) {
+        setIsMobileViewport(true);
+        return;
+      }
+      setIsMobileViewport(mq.matches);
+    };
     update();
     mq.addEventListener('change', update);
     return () => mq.removeEventListener('change', update);
@@ -1429,6 +1456,10 @@ export const PlayPanel: React.FC<PlayPanelProps> = ({
       postHostHello();
       helloTimer = window.setInterval(postHostHello, 3000);
       watchdogTimer = window.setInterval(() => {
+        // Android native dual-screen: the physical external display link is
+        // authoritative — never let the heartbeat timeout drop a display that
+        // is still connected at the OS level.
+        if (isAndroidNativeBridgePresent() && isAndroidExternalDisplayConnected()) return;
         if (lastTvSeenRef.current > 0 && Date.now() - lastTvSeenRef.current > 6500) {
           setTvConnected(false);
         }
@@ -1451,6 +1482,39 @@ export const PlayPanel: React.FC<PlayPanelProps> = ({
       if (syncBridgeRef.current === bridge) syncBridgeRef.current = null;
     };
   }, [presenterMode, roomCode]);
+
+  // Android native external display attach/detach: auto-switch between the
+  // single-screen stage and the mobile host remote. Never runs in TV mode and
+  // never kicks a TV screen out of TV mode.
+  useEffect(() => {
+    if (initialPresenterMode === 'tv') return;
+    if (!isAndroidNativeBridgePresent()) return;
+    return subscribeAndroidDisplayChanges((connected) => {
+      if (presenterModeRef.current === 'tv') return;
+      if (connected) {
+        setIsMobileViewport(true);
+        setPreferDesktopConsole(false);
+        setPresenterMode('host');
+        setTvConnected(true);
+        lastTvSeenRef.current = Date.now();
+        // Give the Android Presentation TV WebView the current state right
+        // away; the presenterMode change below also re-broadcasts via the
+        // sync bridge lifecycle + snapshot effects.
+        const bridge = syncBridgeRef.current;
+        if (bridge) {
+          bridge.post({
+            type: 'HOST_HELLO',
+            senderId: bridge.senderId,
+            timestamp: Date.now(),
+          });
+          broadcastSnapshotRef.current();
+        }
+      } else {
+        setTvConnected(false);
+        setPresenterMode('single');
+      }
+    });
+  }, [initialPresenterMode]);
 
   // Broadcast the authoritative snapshot whenever match state changes.
   useEffect(() => {

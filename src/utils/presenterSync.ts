@@ -144,11 +144,13 @@ interface PresenterSyncEnvelope {
 
 interface AndroidNativePresenterBridge {
   postMessage?: (jsonPayload: string) => void;
+  isExternalDisplayConnected?: () => boolean;
 }
 
 interface WindowWithAndroidBridge extends Window {
   __ANDROID_PRESENTER_BRIDGE__?: AndroidNativePresenterBridge;
   __onAndroidPresenterMessage?: (rawJson: string) => void;
+  __onAndroidDisplayChanged?: (connected: boolean) => void;
 }
 
 export function createCommandId(): string {
@@ -261,6 +263,66 @@ export function buildHostRemoteUrl(roomCode: string): string {
 export function isAndroidNativeBridgePresent(): boolean {
   if (typeof window === 'undefined') return false;
   return Boolean((window as WindowWithAndroidBridge).__ANDROID_PRESENTER_BRIDGE__?.postMessage);
+}
+
+export function isAndroidExternalDisplayConnected(): boolean {
+  if (typeof window === 'undefined') return false;
+  try {
+    return Boolean(
+      (window as WindowWithAndroidBridge).__ANDROID_PRESENTER_BRIDGE__?.isExternalDisplayConnected?.()
+    );
+  } catch {
+    return false;
+  }
+}
+
+type AndroidDisplayChangeListener = (connected: boolean) => void;
+
+const androidDisplayListeners = new Set<AndroidDisplayChangeListener>();
+let priorAndroidDisplayHandler: AndroidDisplayChangeListener | undefined;
+
+const dispatchAndroidDisplayChanged = (connected: boolean) => {
+  const value = Boolean(connected);
+  androidDisplayListeners.forEach((listener) => {
+    try {
+      listener(value);
+    } catch {
+      // Ignore listener errors so one bad subscriber cannot break the rest.
+    }
+  });
+};
+
+const ensureAndroidDisplayDispatcher = () => {
+  if (typeof window === 'undefined') return;
+  const w = window as WindowWithAndroidBridge;
+  if (w.__onAndroidDisplayChanged === dispatchAndroidDisplayChanged) return;
+  priorAndroidDisplayHandler = w.__onAndroidDisplayChanged;
+  w.__onAndroidDisplayChanged = dispatchAndroidDisplayChanged;
+};
+
+const removeAndroidDisplayDispatcher = () => {
+  if (typeof window === 'undefined') return;
+  const w = window as WindowWithAndroidBridge;
+  if (w.__onAndroidDisplayChanged !== dispatchAndroidDisplayChanged) return;
+  if (priorAndroidDisplayHandler) {
+    w.__onAndroidDisplayChanged = priorAndroidDisplayHandler;
+  } else {
+    delete w.__onAndroidDisplayChanged;
+  }
+  priorAndroidDisplayHandler = undefined;
+};
+
+export function subscribeAndroidDisplayChanges(
+  listener: AndroidDisplayChangeListener
+): () => void {
+  androidDisplayListeners.add(listener);
+  ensureAndroidDisplayDispatcher();
+  return () => {
+    androidDisplayListeners.delete(listener);
+    if (androidDisplayListeners.size === 0) {
+      removeAndroidDisplayDispatcher();
+    }
+  };
 }
 
 export function createPresenterSyncBridge(
