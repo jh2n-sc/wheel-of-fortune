@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">Wheel of Fortune</string>
+    <string name="title_activity_main">Wheel of Fortune</string>
+    <string name="package_name">com.classroom.wheeloffortune</string>
+    <string name="custom_url_scheme">com.classroom.wheeloffortune</string>
+</resources>
