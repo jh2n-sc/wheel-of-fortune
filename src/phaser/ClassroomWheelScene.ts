@@ -2,6 +2,7 @@ import Phaser from 'phaser';
 import QRCode from 'qrcode';
 import { ALPHABET, MASCOT_OWL_URL, STAGE_THEMES, VOWELS } from '../data/presets';
 import { PuzzleItem, StageThemeId, TeamConfig, WheelWedgeConfig } from '../types/gamePack';
+import { wrapPhraseForBoard } from '../utils/boardLayout';
 import { soundEngine } from '../utils/sound';
 import {
   HostMenuLoadNotice,
@@ -9,6 +10,13 @@ import {
   HostMenuOverlayCallbacks,
   HostMenuOverlayState,
 } from './HostMenuOverlay';
+import {
+  addHiDpiText,
+  destroyChildrenSafely,
+  hexToNum,
+  isReducedMotionPreferred,
+  PHASER_FONTS,
+} from './uiKit';
 
 export interface StageTeamState extends TeamConfig {
   score: number;
@@ -111,12 +119,6 @@ const BOARD_OFF_Y = 580;
 const BOARD_OFF_ANGLE = 32;
 const BOARD_OFF_SCALE = 0.86;
 
-function hexToNum(hex: string): number {
-  const clean = hex.replace('#', '');
-  const parsed = parseInt(clean, 16);
-  return Number.isNaN(parsed) ? 0x3b82f6 : parsed;
-}
-
 function hexLuminance(hex: string): number {
   const num = hexToNum(hex);
   const r = (num >> 16) & 0xff;
@@ -125,27 +127,13 @@ function hexLuminance(hex: string): number {
   return 0.299 * r + 0.587 * g + 0.114 * b;
 }
 
-function wrapPhraseForKidsBoard(phrase: string): string[] {
-  const words = phrase.toUpperCase().trim().split(/\s+/).filter(Boolean);
-  if (words.length === 0) return ['HELLO'];
-
-  const totalChars = phrase.trim().length;
-  const maxCharsPerLine = totalChars <= 20 ? 14 : totalChars <= 40 ? 16 : 18;
-  const lines: string[] = [];
-  let current = '';
-
-  for (const word of words) {
-    const candidate = current ? `${current} ${word}` : word;
-    if (candidate.length <= maxCharsPerLine || !current) {
-      current = candidate;
-    } else {
-      lines.push(current);
-      current = word;
-    }
-  }
-  if (current) lines.push(current);
-
-  return lines.slice(0, 3);
+/**
+ * uiKit types its teardown scene structurally so the module stays Phaser-free, while
+ * Phaser's TweenManager narrows `killTweensOf` to `object | any[]`. This adapts the
+ * real scene to that structural parameter without loosening the helper itself.
+ */
+function teardownScope(scene: Phaser.Scene) {
+  return scene as unknown as Parameters<typeof destroyChildrenSafely>[0];
 }
 
 export class ClassroomWheelScene extends Phaser.Scene {
@@ -202,6 +190,7 @@ export class ClassroomWheelScene extends Phaser.Scene {
   private boardContainer?: Phaser.GameObjects.Container;
   private boardToggleHit?: Phaser.GameObjects.Rectangle;
   private tiles: TileEntry[] = [];
+  private tileRevealTimers: Phaser.Time.TimerEvent[] = [];
   private clueTextObj?: Phaser.GameObjects.Text;
   private clueBgObj?: Phaser.GameObjects.Graphics;
   private currentPuzzleKey = '';
@@ -209,6 +198,7 @@ export class ClassroomWheelScene extends Phaser.Scene {
   // Team podiums
   private podiumsContainer?: Phaser.GameObjects.Container;
   private lastScores: Record<string, number> = {};
+  private currentPodiumKey = '';
 
   // Popups & celebration
   private bannerContainer?: Phaser.GameObjects.Container;
@@ -303,7 +293,7 @@ export class ClassroomWheelScene extends Phaser.Scene {
     // Rotating golden sunburst aura behind the hero wheel (energizes while spinning!)
     if (this.wheelSpotlight && this.wheelSpotlight.visible) {
       this.wheelSpotlight.angle += (this.isSpinning ? 1.15 : 0.16) * dt;
-      if (this.isSpinning && !this.prefersReducedMotion()) {
+      if (this.isSpinning && !isReducedMotionPreferred()) {
         const pulse = 1 + Math.sin(time * 0.012) * 0.045;
         this.wheelSpotlight.setScale(pulse);
       } else if (Math.abs(this.wheelSpotlight.scaleX - 1) > 0.005) {
@@ -331,16 +321,22 @@ export class ClassroomWheelScene extends Phaser.Scene {
       if (this.pointerContainer) {
         this.pointerContainer.angle = -Math.min(32, 13 + this.wheelVelocity * 0.95);
       }
-      if (!this.prefersReducedMotion() && pegIndex % 2 === 0 && this.wheelVelocity > 2.2) {
+      if (!isReducedMotionPreferred() && pegIndex % 2 === 0 && this.wheelVelocity > 2.2) {
         this.burstStarsAt(WHEEL_REST_X, WHEEL_REST_Y - 190, 3);
       }
     } else if (this.pointerContainer) {
       this.pointerContainer.angle *= 0.78;
     }
 
-    // Gentle nudge past peg boundaries when nearly stopped
+    // Gentle nudge past peg boundaries when nearly stopped. Wheels with more than
+    // ~150 wedges have sub-2.4deg slices, where the nudge window would cover the
+    // whole slice and keep re-accelerating the rotor forever.
     const offsetInSlice = normalized % sliceDeg;
-    if (this.wheelVelocity < 0.22 && (offsetInSlice < 1.2 || offsetInSlice > sliceDeg - 1.2)) {
+    if (
+      sliceDeg > 2.4 &&
+      this.wheelVelocity < 0.22 &&
+      (offsetInSlice < 1.2 || offsetInSlice > sliceDeg - 1.2)
+    ) {
       this.wheelVelocity = 0.24;
     }
 
@@ -361,7 +357,7 @@ export class ClassroomWheelScene extends Phaser.Scene {
         landed.type === 'SKIP_TURN';
 
       if (isHazard) {
-        if (this.wheelRoot && !this.prefersReducedMotion()) {
+        if (this.wheelRoot && !isReducedMotionPreferred()) {
           this.tweens.add({
             targets: this.wheelRoot,
             x: WHEEL_REST_X + 10,
@@ -378,7 +374,7 @@ export class ClassroomWheelScene extends Phaser.Scene {
         }
         this.sympathizeMascot();
       } else {
-        if (this.wheelRoot && !this.prefersReducedMotion()) {
+        if (this.wheelRoot && !isReducedMotionPreferred()) {
           this.tweens.add({
             targets: this.wheelRoot,
             scale: 1.055,
@@ -449,7 +445,7 @@ export class ClassroomWheelScene extends Phaser.Scene {
         ease: 'Back.easeOut',
       });
     }
-    if (this.wheelRoot && !this.prefersReducedMotion()) {
+    if (this.wheelRoot && !isReducedMotionPreferred()) {
       this.tweens.add({
         targets: this.wheelRoot,
         scale: 1.045,
@@ -494,7 +490,7 @@ export class ClassroomWheelScene extends Phaser.Scene {
     // Simultaneously expand puzzle board, clue & podiums into Letter focus
     this.applyFocusLayout('letters', false);
 
-    if (this.prefersReducedMotion()) {
+    if (isReducedMotionPreferred()) {
       this.tweens.add({
         targets: wheel,
         alpha: 0,
@@ -594,7 +590,7 @@ export class ClassroomWheelScene extends Phaser.Scene {
     // Simultaneously collapse puzzle board, clue & podiums into Roulette focus
     this.applyFocusLayout('roulette', false);
 
-    if (this.prefersReducedMotion()) {
+    if (isReducedMotionPreferred()) {
       this.tweens.add({
         targets: board,
         alpha: 0,
@@ -663,13 +659,6 @@ export class ClassroomWheelScene extends Phaser.Scene {
       this.swingTimer.remove(false);
       this.swingTimer = undefined;
     }
-  }
-
-  private prefersReducedMotion(): boolean {
-    return (
-      typeof window !== 'undefined' &&
-      Boolean(window.matchMedia?.('(prefers-reduced-motion: reduce)').matches)
-    );
   }
 
   private isLetterBoardInteractive(): boolean {
@@ -796,7 +785,7 @@ export class ClassroomWheelScene extends Phaser.Scene {
     bg.strokeRoundedRect(-width / 2, -height / 2, width, height, 24);
 
     const titleObj = this.addText(0, subline ? -15 : 0, headline, {
-      fontFamily: 'Fredoka, system-ui, sans-serif',
+      fontFamily: PHASER_FONTS.display,
       fontSize: '36px',
       fontStyle: 'bold',
       color: textHex,
@@ -806,7 +795,7 @@ export class ClassroomWheelScene extends Phaser.Scene {
 
     if (subline) {
       const subObj = this.addText(0, 22, subline, {
-        fontFamily: '"Plus Jakarta Sans", system-ui, sans-serif',
+        fontFamily: PHASER_FONTS.sans,
         fontSize: '18px',
         fontStyle: 'bold',
         color: textHex,
@@ -956,7 +945,7 @@ export class ClassroomWheelScene extends Phaser.Scene {
     if (!this.isSceneReady || delta === 0) return;
     const { x: popX, y: popY } = this.getPodiumWorldPos(teamIndex);
     const floatTxt = this.addText(popX, popY, delta > 0 ? `+${delta}!` : `${delta}!`, {
-      fontFamily: 'Fredoka, system-ui, sans-serif',
+      fontFamily: PHASER_FONTS.display,
       fontSize: '32px',
       fontStyle: 'bold',
       color: delta > 0 ? '#4ADE80' : '#FB7185',
@@ -967,7 +956,7 @@ export class ClassroomWheelScene extends Phaser.Scene {
       .setScale(0.4)
       .setDepth(32);
 
-    if (delta > 0 && !this.prefersReducedMotion()) {
+    if (delta > 0 && !isReducedMotionPreferred()) {
       this.burstStarsAt(popX, popY, 10);
     }
 
@@ -1035,6 +1024,13 @@ export class ClassroomWheelScene extends Phaser.Scene {
     if (wedgesChanged) {
       this.currentWedges = next.wedges;
       this.rebuildWheelSlices(next.wedges);
+    }
+    // A wheel with no slices can never keep the spin latch: without this the stage
+    // stays "spinning" forever because update() bails before it can stop the rotor.
+    if (this.currentWedges.length === 0) {
+      this.isSpinning = false;
+      this.wheelVelocity = 0;
+      if (this.pointerContainer) this.pointerContainer.angle = 0;
     }
 
     // 4. Puzzle Board
@@ -1129,7 +1125,7 @@ export class ClassroomWheelScene extends Phaser.Scene {
         container.removeAll(true);
         return;
       }
-      if (this.prefersReducedMotion()) {
+      if (isReducedMotionPreferred()) {
         container.removeAll(true);
         container.setVisible(false).setAlpha(0);
       } else {
@@ -1194,7 +1190,7 @@ export class ClassroomWheelScene extends Phaser.Scene {
         c.add(bg);
 
         const title = this.addText(0, -134, 'SCAN WITH PHONE', {
-          fontFamily: 'Fredoka, system-ui, sans-serif',
+          fontFamily: PHASER_FONTS.display,
           fontSize: '18px',
           fontStyle: 'bold',
           color: '#FACC15',
@@ -1202,7 +1198,7 @@ export class ClassroomWheelScene extends Phaser.Scene {
         }).setOrigin(0.5);
 
         const subtitle = this.addText(0, -114, 'Teacher Remote Menu', {
-          fontFamily: '"Plus Jakarta Sans", system-ui, sans-serif',
+          fontFamily: PHASER_FONTS.sans,
           fontSize: '11px',
           fontStyle: 'bold',
           color: '#CBD5E1',
@@ -1218,7 +1214,7 @@ export class ClassroomWheelScene extends Phaser.Scene {
         codeBg.strokeRoundedRect(-84, 94, 168, 34, 10);
 
         const codeLabel = this.addText(0, 111, `ROOM  ${roomCode}`, {
-          fontFamily: '"JetBrains Mono", monospace',
+          fontFamily: PHASER_FONTS.mono,
           fontSize: '17px',
           fontStyle: 'bold',
           color: '#FFFFFF',
@@ -1226,7 +1222,7 @@ export class ClassroomWheelScene extends Phaser.Scene {
         }).setOrigin(0.5);
 
         const status = this.addText(0, 141, statusText, {
-          fontFamily: '"Plus Jakarta Sans", system-ui, sans-serif',
+          fontFamily: PHASER_FONTS.sans,
           fontSize: '11px',
           fontStyle: 'bold',
           color: '#94A3B8',
@@ -1237,7 +1233,7 @@ export class ClassroomWheelScene extends Phaser.Scene {
 
         const wasHidden = !c.visible;
         c.setVisible(true);
-        if (wasHidden && !this.prefersReducedMotion()) {
+        if (wasHidden && !isReducedMotionPreferred()) {
           c.setAlpha(0).setScale(0.92);
           this.tweens.add({
             targets: c,
@@ -1258,13 +1254,10 @@ export class ClassroomWheelScene extends Phaser.Scene {
   private addText(
     x: number,
     y: number,
-    text: string | string[],
+    text: string,
     style?: Phaser.Types.GameObjects.Text.TextStyle
   ): Phaser.GameObjects.Text {
-    return this.add.text(x, y, text, {
-      ...style,
-      resolution: STAGE_RENDER_SCALE,
-    });
+    return addHiDpiText(this, x, y, text, style ?? {}, STAGE_RENDER_SCALE);
   }
 
   private createParticleTextures() {
@@ -1370,7 +1363,7 @@ export class ClassroomWheelScene extends Phaser.Scene {
   private setupTopHeader() {
     this.headerBg = this.add.graphics().setDepth(10);
     this.headerText = this.addText(640, 31, 'Classroom Wheel Show', {
-      fontFamily: 'Fredoka, system-ui, sans-serif',
+      fontFamily: PHASER_FONTS.display,
       fontSize: '22px',
       fontStyle: 'bold',
       color: '#FFFFFF',
@@ -1503,7 +1496,7 @@ export class ClassroomWheelScene extends Phaser.Scene {
     hubBg.strokeCircle(0, 0, 46);
 
     const hubText = this.addText(0, 0, 'SPIN!', {
-      fontFamily: 'Fredoka, system-ui, sans-serif',
+      fontFamily: PHASER_FONTS.display,
       fontSize: '26px',
       fontStyle: 'bold',
       color: '#0F172A',
@@ -1557,7 +1550,7 @@ export class ClassroomWheelScene extends Phaser.Scene {
     cueBg.lineStyle(3, 0xfacc15, 1);
     cueBg.strokeRoundedRect(-72, -20, 144, 40, 20);
     const cueText = this.addText(0, 0, 'LETTERS ⇥', {
-      fontFamily: 'Fredoka, system-ui, sans-serif',
+      fontFamily: PHASER_FONTS.display,
       fontSize: '19px',
       fontStyle: 'bold',
       color: '#0F172A',
@@ -1609,10 +1602,20 @@ export class ClassroomWheelScene extends Phaser.Scene {
 
   private rebuildWheelSlices(wedges: WheelWedgeConfig[]) {
     if (!this.wheelRotor) return;
-    this.wheelRotor.removeAll(true);
+    destroyChildrenSafely(teardownScope(this), this.wheelRotor);
 
     const radius = 184;
     const count = wedges.length;
+
+    // B8: an empty wedge list means 360 / count is Infinity and every following
+    // slice computation is NaN, so the rotor never stops and isSpinning latches.
+    if (count === 0) {
+      this.isSpinning = false;
+      this.wheelVelocity = 0;
+      if (this.pointerContainer) this.pointerContainer.angle = 0;
+      return;
+    }
+
     const sliceDeg = 360 / count;
     const sliceRad = Phaser.Math.DegToRad(sliceDeg);
     const g = this.add.graphics();
@@ -1689,7 +1692,7 @@ export class ClassroomWheelScene extends Phaser.Scene {
       const baseFontSize =
         wedge.label.length > 8 ? '17px' : wedge.label.length > 5 ? '20px' : '25px';
       const txt = this.addText(lx, ly, wedge.label, {
-        fontFamily: 'Fredoka, system-ui, sans-serif',
+        fontFamily: PHASER_FONTS.display,
         fontSize: baseFontSize,
         fontStyle: 'bold',
         color: finalTextColor,
@@ -1716,7 +1719,7 @@ export class ClassroomWheelScene extends Phaser.Scene {
 
   private rebuildPuzzleBoard(state: StageStatePayload) {
     if (!this.boardContainer) return;
-    this.boardContainer.removeAll(true);
+    destroyChildrenSafely(teardownScope(this), this.boardContainer, this.tileRevealTimers);
     this.tiles = [];
 
     const meta = STAGE_THEMES[state.theme];
@@ -1743,7 +1746,7 @@ export class ClassroomWheelScene extends Phaser.Scene {
     catBg.strokeRoundedRect(-catW / 2, 8, catW, 34, 14);
 
     const catText = this.addText(0, 25, state.puzzle.category.toUpperCase(), {
-      fontFamily: 'Fredoka, system-ui, sans-serif',
+      fontFamily: PHASER_FONTS.display,
       fontSize: '21px',
       fontStyle: 'bold',
       color: '#FFFFFF',
@@ -1752,7 +1755,7 @@ export class ClassroomWheelScene extends Phaser.Scene {
     this.boardContainer.add([catBg, catText]);
 
     // Build centered word-wrapped tile rows (tiles live in local y: 48..186)
-    const lines = wrapPhraseForKidsBoard(state.puzzle.phrase);
+    const lines = wrapPhraseForBoard(state.puzzle.phrase, ['HELLO']);
     const maxCols = Math.max(6, ...lines.map((l) => l.length));
 
     const availW = bw - 56;
@@ -1794,7 +1797,7 @@ export class ClassroomWheelScene extends Phaser.Scene {
           .setAlpha(isRevealed ? 0 : 0.45);
 
         const text = this.addText(0, 1, ch, {
-          fontFamily: 'Fredoka, system-ui, sans-serif',
+          fontFamily: PHASER_FONTS.display,
           fontSize: `${fontSize}px`,
           fontStyle: 'bold',
           color: '#0F172A',
@@ -1806,7 +1809,7 @@ export class ClassroomWheelScene extends Phaser.Scene {
         this.boardContainer!.add(container);
 
         // Joyful domino wave pop-in whenever a fresh puzzle board builds
-        if (!this.prefersReducedMotion()) {
+        if (!isReducedMotionPreferred()) {
           container.setScale(0.25).setAlpha(0);
           this.tweens.add({
             targets: container,
@@ -1845,7 +1848,7 @@ export class ClassroomWheelScene extends Phaser.Scene {
       212,
       state.puzzle.clue ? `Clue: ${state.puzzle.clue}` : '',
       {
-        fontFamily: '"Plus Jakarta Sans", system-ui, sans-serif',
+        fontFamily: PHASER_FONTS.sans,
         fontSize: '17px',
         fontStyle: 'bold',
         color: '#1E293B',
@@ -1883,7 +1886,7 @@ export class ClassroomWheelScene extends Phaser.Scene {
 
   private rebuildLetterBoard(state: StageStatePayload) {
     if (!this.letterBoardContainer) return;
-    this.letterBoardContainer.removeAll(true);
+    destroyChildrenSafely(teardownScope(this), this.letterBoardContainer);
     this.letterTiles = [];
     this.letterWheelButtonHit = undefined;
 
@@ -1905,7 +1908,7 @@ export class ClassroomWheelScene extends Phaser.Scene {
 
     // Top strip: title (left), vowel price badge (center), wheel button (right)
     const titleText = this.addText(-hw + 24, -100, 'PICK A LETTER!', {
-      fontFamily: 'Fredoka, system-ui, sans-serif',
+      fontFamily: PHASER_FONTS.display,
       fontSize: '25px',
       fontStyle: 'bold',
       color: '#FFFFFF',
@@ -1926,7 +1929,7 @@ export class ClassroomWheelScene extends Phaser.Scene {
     badgeBg.lineStyle(3, 0xffffff, 1);
     badgeBg.strokeRoundedRect(-badgeW / 2, -118, badgeW, 36, 18);
     const badgeText = this.addText(0, -100, badgeLabel, {
-      fontFamily: 'Fredoka, system-ui, sans-serif',
+      fontFamily: PHASER_FONTS.display,
       fontSize: '17px',
       fontStyle: 'bold',
       color: freeVowels ? '#FFFFFF' : '#0F172A',
@@ -1946,7 +1949,7 @@ export class ClassroomWheelScene extends Phaser.Scene {
     btnBg.lineStyle(3, 0x38bdf8, 1);
     btnBg.strokeRoundedRect(-btnW / 2, -btnH / 2, btnW, btnH, 19);
     const btnText = this.addText(0, 0, '← WHEEL ⇥', {
-      fontFamily: 'Fredoka, system-ui, sans-serif',
+      fontFamily: PHASER_FONTS.display,
       fontSize: '18px',
       fontStyle: 'bold',
       color: '#0F172A',
@@ -2034,7 +2037,7 @@ export class ClassroomWheelScene extends Phaser.Scene {
         }
 
         const text = this.addText(0, 1, letter, {
-          fontFamily: 'Fredoka, system-ui, sans-serif',
+          fontFamily: PHASER_FONTS.display,
           fontSize: '27px',
           fontStyle: 'bold',
           color: textColor,
@@ -2044,7 +2047,7 @@ export class ClassroomWheelScene extends Phaser.Scene {
 
         if (isUsed && isHit) {
           const stamp = this.addText(tileW / 2 - 13, -tileH / 2 + 11, '✓', {
-            fontFamily: 'Fredoka, system-ui, sans-serif',
+            fontFamily: PHASER_FONTS.display,
             fontSize: '15px',
             fontStyle: 'bold',
             color: '#34D399',
@@ -2156,7 +2159,10 @@ export class ClassroomWheelScene extends Phaser.Scene {
         const delay = staggerIndex * 110;
         staggerIndex++;
 
-        this.time.delayedCall(delay, () => {
+        const timer = this.time.delayedCall(delay, () => {
+          // The board may have been rebuilt while this reveal was queued.
+          if (!tile.container.scene || !tile.bg.scene) return;
+
           this.tweens.add({
             targets: tile.container,
             scaleX: 0.05,
@@ -2164,6 +2170,8 @@ export class ClassroomWheelScene extends Phaser.Scene {
             duration: 130,
             ease: 'Quad.easeIn',
             onComplete: () => {
+              if (!tile.container.scene || !tile.bg.scene) return;
+
               this.drawTileFace(
                 tile.bg,
                 tile.w,
@@ -2190,6 +2198,7 @@ export class ClassroomWheelScene extends Phaser.Scene {
             },
           });
         });
+        this.tileRevealTimers.push(timer);
       }
     });
   }
@@ -2224,7 +2233,7 @@ export class ClassroomWheelScene extends Phaser.Scene {
     if (spotlight) layoutTargets.push(spotlight);
     if (layoutTargets.length > 0) this.tweens.killTweensOf(layoutTargets);
 
-    const duration = immediate ? 0 : this.prefersReducedMotion() ? 120 : 460;
+    const duration = immediate ? 0 : isReducedMotionPreferred() ? 120 : 460;
     const wantsClue = Boolean(this.state?.showClue && this.state?.puzzle.clue);
 
     if (focus === 'roulette') {
@@ -2347,7 +2356,18 @@ export class ClassroomWheelScene extends Phaser.Scene {
 
   private rebuildTeamPodiums(state: StageStatePayload) {
     if (!this.podiumsContainer) return;
-    this.podiumsContainer.removeAll(true);
+
+    // C8: podium cards only depend on the team roster, the scores, whose turn it is
+    // and whether the round is solved, so an unchanged key skips the whole rebuild.
+    const podiumKey = JSON.stringify([
+      state.teams.map((team) => [team.name, team.color, team.score]),
+      state.activeTeamIndex,
+      state.roundSolved,
+    ]);
+    if (podiumKey === this.currentPodiumKey) return;
+    this.currentPodiumKey = podiumKey;
+
+    destroyChildrenSafely(teardownScope(this), this.podiumsContainer);
 
     const teams = state.teams;
     const count = Math.max(1, teams.length);
@@ -2388,7 +2408,7 @@ export class ClassroomWheelScene extends Phaser.Scene {
       g.strokeRoundedRect(-cardW / 2, -cardH / 2, cardW, cardH, 18);
 
       const nameText = this.addText(0, -cardH / 2 + 18, team.name, {
-        fontFamily: 'Fredoka, system-ui, sans-serif',
+        fontFamily: PHASER_FONTS.display,
         fontSize: '19px',
         fontStyle: 'bold',
         color: '#FFFFFF',
@@ -2398,7 +2418,7 @@ export class ClassroomWheelScene extends Phaser.Scene {
 
       // Unified golden-yellow points text on every team
       const scoreText = this.addText(0, 16, `${team.score.toLocaleString('en-US')} PTS`, {
-        fontFamily: '"JetBrains Mono", monospace',
+        fontFamily: PHASER_FONTS.mono,
         fontSize: '27px',
         fontStyle: 'bold',
         color: '#FACC15',
@@ -2414,7 +2434,7 @@ export class ClassroomWheelScene extends Phaser.Scene {
         badgeBg.strokeRoundedRect(-64, -cardH / 2 - 22, 128, 22, 11);
 
         const badgeTxt = this.addText(0, -cardH / 2 - 11, 'YOUR TURN!', {
-          fontFamily: 'Fredoka, system-ui, sans-serif',
+          fontFamily: PHASER_FONTS.display,
           fontSize: '12px',
           fontStyle: 'bold',
           color: '#0F172A',
@@ -2454,7 +2474,7 @@ export class ClassroomWheelScene extends Phaser.Scene {
         const popX = pc.x + localX * pc.scaleX;
         const popY = pc.y - 52 * pc.scaleY;
         const floatTxt = this.addText(popX, popY, `+${diff}!`, {
-          fontFamily: 'Fredoka, system-ui, sans-serif',
+          fontFamily: PHASER_FONTS.display,
           fontSize: '32px',
           fontStyle: 'bold',
           color: '#4ADE80',
@@ -2465,7 +2485,7 @@ export class ClassroomWheelScene extends Phaser.Scene {
           .setScale(0.4)
           .setDepth(32);
 
-        if (!this.prefersReducedMotion()) {
+        if (!isReducedMotionPreferred()) {
           this.burstStarsAt(popX, popY, 10);
         }
 
@@ -2513,14 +2533,14 @@ export class ClassroomWheelScene extends Phaser.Scene {
         : 'PUZZLE SOLVED!';
 
     const title = this.addText(0, -92, winnerLine, {
-      fontFamily: 'Fredoka, system-ui, sans-serif',
+      fontFamily: PHASER_FONTS.display,
       fontSize: '40px',
       fontStyle: 'bold',
       color: revealOnly ? '#FDE68A' : '#FACC15',
     }).setOrigin(0.5);
 
     const phrase = this.addText(0, -36, state.puzzle.phrase, {
-      fontFamily: 'Fredoka, system-ui, sans-serif',
+      fontFamily: PHASER_FONTS.display,
       fontSize: '30px',
       fontStyle: 'bold',
       color: '#FFFFFF',
@@ -2534,7 +2554,7 @@ export class ClassroomWheelScene extends Phaser.Scene {
         ? 'Great try, everyone! Ready for the next round?'
         : 'Awesome teamwork! Ready for the next round?';
     const sub = this.addText(0, 8, subLine, {
-      fontFamily: '"Plus Jakarta Sans", system-ui, sans-serif',
+      fontFamily: PHASER_FONTS.sans,
       fontSize: '17px',
       fontStyle: 'bold',
       color: revealOnly ? '#BAE6FD' : '#86EFAC',
@@ -2556,7 +2576,7 @@ export class ClassroomWheelScene extends Phaser.Scene {
     btnBg.lineStyle(4, 0xfacc15, 1);
     btnBg.strokeRoundedRect(-btnW / 2, -btnH / 2, btnW, btnH, 28);
     const btnText = this.addText(0, 0, btnLabel, {
-      fontFamily: 'Fredoka, system-ui, sans-serif',
+      fontFamily: PHASER_FONTS.display,
       fontSize: '24px',
       fontStyle: 'bold',
       color: '#FFFFFF',
