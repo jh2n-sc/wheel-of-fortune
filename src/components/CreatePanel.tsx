@@ -32,6 +32,13 @@ import type {
   WedgeType,
   WheelWedgeConfig,
 } from '../types/gamePack';
+import { sanitizePuzzlePhrase, wrapPhraseForBoard } from '../utils/boardLayout';
+import {
+  clampVowelCost,
+  DEFAULT_VOWEL_COST,
+  VOWEL_COST_MAX,
+  VOWEL_COST_MIN,
+} from '../utils/showSessionRules';
 
 export interface CreatePanelProps {
   pack: GamePack;
@@ -87,6 +94,25 @@ const WEDGE_TYPE_OPTIONS: { value: WedgeType; label: string }[] = [
   { value: 'OOPS_HALF', label: 'Oops (-50%)' },
   { value: 'BANKRUPT', label: 'Bankrupt' },
 ];
+
+interface WedgeTypeDefaults {
+  label: (value: number) => string;
+  /** Palette the slice switches to; a point wedge keeps the teacher's color. */
+  color?: string;
+  textColor?: string;
+  /** Bonus wheels carry no point value of their own. */
+  zeroValue?: boolean;
+}
+
+/** Label, palette and value applied to a slice when the teacher switches its action type. */
+const WEDGE_TYPE_DEFAULTS: Record<WedgeType, WedgeTypeDefaults> = {
+  POINTS: { label: (value) => `${value || 200}` },
+  FREE_LETTER: { label: () => 'FREE LETTER' },
+  DOUBLE_POINTS: { label: () => 'STAR x2' },
+  SKIP_TURN: { label: () => 'SKIP TURN', color: '#CBD5E1', textColor: '#0F172A', zeroValue: true },
+  OOPS_HALF: { label: () => 'OOPS! -50%', color: '#4C1D95', textColor: '#FDE047', zeroValue: true },
+  BANKRUPT: { label: () => 'BANKRUPT', color: '#1E293B', textColor: '#FCA5A5', zeroValue: true },
+};
 
 const DEFAULT_TEAM_NAMES = ['Red Stars', 'Blue Rockets', 'Green Frogs', 'Yellow Bees'];
 
@@ -157,36 +183,16 @@ function getContrastingTextColor(bgHex: string, preferredHex?: string): string {
   return bgLum > 145 ? '#0F172A' : '#FFFFFF';
 }
 
-function wrapMiniBoardPhrase(phrase: string): string[] {
-  const words = phrase.toUpperCase().trim().split(/\s+/).filter(Boolean);
-  if (words.length === 0) return [];
-  const totalChars = phrase.trim().length;
-  const maxPerLine = totalChars <= 20 ? 14 : totalChars <= 40 ? 16 : 18;
-  const lines: string[] = [];
-  let current = '';
-  for (const word of words) {
-    const candidate = current ? `${current} ${word}` : word;
-    if (candidate.length <= maxPerLine || !current) {
-      current = candidate;
-    } else {
-      lines.push(current);
-      current = word;
-    }
-  }
-  if (current) lines.push(current);
-  return lines.slice(0, 3);
-}
-
+/** Uppercases the phrase while the teacher types, keeping Unicode letters and board punctuation. */
 function sanitizePhraseInput(value: string): string {
-  return value.toUpperCase().replace(/[^A-Z0-9\s!?'-]/g, '');
-}
-
-function sanitizePhraseForSave(value: string): string {
-  return sanitizePhraseInput(value).replace(/\s+/g, ' ').trim();
+  return value
+    .normalize('NFC')
+    .toLocaleUpperCase('en-US')
+    .replace(/[^\p{L}\p{N}\s!?'-]/gu, '');
 }
 
 function hasPlayablePuzzle(puzzles: PuzzleItem[]): boolean {
-  return puzzles.some((puzzle) => /[A-Z]/.test(puzzle.phrase.toUpperCase()));
+  return puzzles.some((puzzle) => /\p{L}/u.test(puzzle.phrase));
 }
 
 function pluralize(count: number, singular: string, plural = `${singular}s`) {
@@ -407,6 +413,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({
     setDirection(target > step ? 'forward' : 'back');
     setStep(target);
     setMaxVisitedStep((previous) => (target > previous ? target : previous));
+    setNotice(null);
   };
 
   const handleNext = () => {
@@ -448,7 +455,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({
   };
 
   const updateAgePreset = (ageLevel: AgePreset) => {
-    const nextVowelCost = pack.vowelCost > 0 ? pack.vowelCost : 150;
+    const nextVowelCost = clampVowelCost(pack.vowelCost, DEFAULT_VOWEL_COST);
     onChangePack({
       ...pack,
       ageLevel,
@@ -570,13 +577,14 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({
   const buildCleanPack = (puzzles: PuzzleItem[]): GamePack => ({
     ...pack,
     title: pack.title.trim() || 'Untitled Classroom Show',
+    vowelCost: clampVowelCost(pack.vowelCost, DEFAULT_VOWEL_COST),
     puzzles,
   });
 
   const collectPlayablePuzzles = (): PuzzleItem[] =>
     pack.puzzles
-      .map((puzzle) => ({ ...puzzle, phrase: sanitizePhraseForSave(puzzle.phrase) }))
-      .filter((puzzle) => /[A-Z]/.test(puzzle.phrase));
+      .map((puzzle) => ({ ...puzzle, phrase: sanitizePuzzlePhrase(puzzle.phrase) }))
+      .filter((puzzle) => /\p{L}/u.test(puzzle.phrase));
 
   const blockOnMissingPuzzles = () => {
     setStepError('Add at least one puzzle with letters A–Z before saving your game.');
@@ -599,7 +607,6 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({
     } else {
       onSaveToLibrary?.(cleanPack);
     }
-    setNotice(`Saved "${cleanPack.title}" to Saved Games. You can play it or export it anytime.`);
   };
 
   const handleSaveAndPlay = () => {
@@ -1001,7 +1008,9 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({
                         onChangePack({
                           ...pack,
                           freeVowels: !next,
-                          vowelCost: next && pack.vowelCost <= 0 ? 150 : pack.vowelCost,
+                          vowelCost: next
+                            ? clampVowelCost(pack.vowelCost, DEFAULT_VOWEL_COST)
+                            : pack.vowelCost,
                         })
                       }
                     />
@@ -1015,8 +1024,8 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({
                       <input
                         id="vowel-cost"
                         type="number"
-                        min={50}
-                        max={500}
+                        min={VOWEL_COST_MIN}
+                        max={VOWEL_COST_MAX}
                         step={50}
                         value={pack.vowelCost}
                         disabled={pack.freeVowels}
@@ -1024,6 +1033,12 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({
                           onChangePack({
                             ...pack,
                             vowelCost: Math.max(0, Number(event.target.value) || 0),
+                          })
+                        }
+                        onBlur={() =>
+                          onChangePack({
+                            ...pack,
+                            vowelCost: clampVowelCost(pack.vowelCost, DEFAULT_VOWEL_COST),
                           })
                         }
                         className={`w-24 text-right font-mono font-bold tabular-nums disabled:opacity-50 ${WIZARD_FIELD}`}
@@ -1089,7 +1104,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({
 
                 <div className="space-y-3">
                   {pack.puzzles.map((puzzle, index) => {
-                    const previewLines = wrapMiniBoardPhrase(puzzle.phrase);
+                    const previewLines = wrapPhraseForBoard(puzzle.phrase);
                     return (
                       <div
                         key={puzzle.id}
@@ -1329,10 +1344,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({
 
                   <div>
                     {pack.wedges.map((wedge, index) => {
-                      const showPoints =
-                        wedge.type === 'POINTS' ||
-                        wedge.type === 'FREE_LETTER' ||
-                        wedge.type === 'DOUBLE_POINTS';
+                      const showPoints = !WEDGE_TYPE_DEFAULTS[wedge.type].zeroValue;
                       return (
                         <div
                           key={wedge.id}
@@ -1370,47 +1382,16 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({
                             value={wedge.type}
                             onChange={(event) => {
                               const nextType = event.target.value as WedgeType;
-                              const nextLabel =
-                                nextType === 'POINTS'
-                                  ? `${wedge.value || 200}`
-                                  : nextType === 'FREE_LETTER'
-                                    ? 'FREE LETTER'
-                                    : nextType === 'DOUBLE_POINTS'
-                                      ? 'STAR x2'
-                                      : nextType === 'SKIP_TURN'
-                                        ? 'SKIP TURN'
-                                        : nextType === 'OOPS_HALF'
-                                          ? 'OOPS! -50%'
-                                          : 'BANKRUPT';
-                              const nextColor =
-                                nextType === 'OOPS_HALF'
-                                  ? '#4C1D95'
-                                  : nextType === 'BANKRUPT'
-                                    ? '#1E293B'
-                                    : nextType === 'SKIP_TURN'
-                                      ? '#CBD5E1'
-                                      : wedge.color;
-                              const nextText =
-                                nextType === 'OOPS_HALF'
-                                  ? '#FDE047'
-                                  : nextType === 'BANKRUPT'
-                                    ? '#FCA5A5'
-                                    : nextType === 'SKIP_TURN'
-                                      ? '#0F172A'
-                                      : getHexLuminance(nextColor) > 145
-                                        ? '#0F172A'
-                                        : '#FFFFFF';
+                              const defaults = WEDGE_TYPE_DEFAULTS[nextType];
+                              const nextColor = defaults.color ?? wedge.color;
                               updateWedge(wedge.id, {
                                 type: nextType,
-                                label: nextLabel,
+                                label: defaults.label(wedge.value),
                                 color: nextColor,
-                                textColor: nextText,
-                                value:
-                                  nextType === 'POINTS' ||
-                                  nextType === 'FREE_LETTER' ||
-                                  nextType === 'DOUBLE_POINTS'
-                                    ? wedge.value || 200
-                                    : 0,
+                                textColor:
+                                  defaults.textColor ??
+                                  (getHexLuminance(nextColor) > 145 ? '#0F172A' : '#FFFFFF'),
+                                value: defaults.zeroValue ? 0 : wedge.value || 200,
                               });
                             }}
                             className={`w-28 shrink-0 ${WIZARD_FIELD}`}
