@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   Check,
   ChevronLeft,
@@ -28,7 +28,7 @@ import {
 } from 'lucide-react';
 import { ALPHABET, STAGE_THEMES, VOWELS } from '../data/presets';
 import type { PuzzleItem, StageThemeId } from '../types/gamePack';
-import type { HostConsoleCallbacks, HostConsoleState } from '../phaser/HostConsoleScene';
+import type { HostConsoleCallbacks, HostConsoleState } from './HostConsoleStage';
 import type { PresenterSyncStatus } from '../utils/presenterSync';
 import { normalizeRoomCode } from '../utils/presenterSync';
 
@@ -79,6 +79,12 @@ export const MobileHostRemote: React.FC<MobileHostRemoteProps> = ({
 }) => {
   const [activeTab, setActiveTab] = useState<RemoteTab>('play');
   const [roomInput, setRoomInput] = useState(roomCode ?? '');
+
+  // Pairing can happen outside this panel (TV auto-detect, disconnect), so the
+  // input must follow the live room code instead of keeping a stale draft.
+  useEffect(() => {
+    setRoomInput(roomCode ?? '');
+  }, [roomCode]);
 
   const usedSet = useMemo(() => new Set(s.usedLetters), [s.usedLetters]);
   const revealedSet = useMemo(() => new Set(s.revealedLetters), [s.revealedLetters]);
@@ -131,7 +137,7 @@ export const MobileHostRemote: React.FC<MobileHostRemoteProps> = ({
             <button
               type="button"
               onClick={() => setActiveTab('menu')}
-              className={`flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-bold select-none touch-manipulation active:scale-[0.97] transition-transform duration-100 ${
+              className={`min-h-[44px] flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-bold select-none touch-manipulation active:scale-[0.97] transition-transform duration-100 ${
                 s.tvConnected
                   ? 'bg-emerald-950/90 border-emerald-500/70 text-emerald-300'
                   : isConnecting
@@ -159,7 +165,7 @@ export const MobileHostRemote: React.FC<MobileHostRemoteProps> = ({
               type="button"
               onClick={cb.onToggleSound}
               aria-label={s.soundEnabled ? 'Mute TV sound' : 'Unmute TV sound'}
-              className="flex items-center justify-center w-8 h-8 rounded-full bg-slate-800 border border-slate-700 text-slate-200 select-none touch-manipulation active:scale-[0.95] transition-transform duration-100"
+              className="min-h-[44px] flex items-center justify-center w-11 h-11 rounded-full bg-slate-800 border border-slate-700 text-slate-200 select-none touch-manipulation active:scale-[0.95] transition-transform duration-100"
             >
               {s.soundEnabled ? (
                 <Volume2 className="w-4 h-4 text-amber-400" />
@@ -217,7 +223,7 @@ export const MobileHostRemote: React.FC<MobileHostRemoteProps> = ({
             <button
               type="button"
               onClick={() => setActiveTab('teams')}
-              className="flex items-center gap-2 min-w-0 select-none touch-manipulation active:scale-[0.98] transition-transform duration-100"
+              className="min-h-[44px] flex items-center gap-2 min-w-0 select-none touch-manipulation active:scale-[0.98] transition-transform duration-100"
             >
               <span
                 className="w-3 h-3 rounded-full ring-2 ring-white/50 shrink-0"
@@ -269,7 +275,7 @@ export const MobileHostRemote: React.FC<MobileHostRemoteProps> = ({
               <button
                 type="button"
                 onClick={cb.onNextRound}
-                className="w-full py-3.5 rounded-2xl bg-indigo-500 border-2 border-indigo-300 text-white font-display font-bold text-lg shadow-lg flex items-center justify-center gap-2 select-none touch-manipulation active:scale-[0.97] transition-transform duration-100"
+                className="min-h-[44px] w-full py-3.5 rounded-2xl bg-indigo-500 border-2 border-indigo-300 text-white font-display font-bold text-lg shadow-lg flex items-center justify-center gap-2 select-none touch-manipulation active:scale-[0.97] transition-transform duration-100"
               >
                 <span>
                   {s.roundIndex >= s.totalRounds - 1 ? 'Play Again (Round 1)' : 'Next Round'}
@@ -281,7 +287,7 @@ export const MobileHostRemote: React.FC<MobileHostRemoteProps> = ({
                 type="button"
                 onClick={cb.onTriggerSpin}
                 disabled={!s.canSpin || s.isSpinning || s.roundSolved}
-                className="w-full py-3.5 rounded-2xl bg-amber-400 border-2 border-amber-200 text-slate-950 font-display font-bold text-xl tracking-wide shadow-lg flex items-center justify-center gap-2 select-none touch-manipulation active:scale-[0.97] transition-transform duration-100 disabled:opacity-40 disabled:active:scale-100"
+                className="min-h-[44px] w-full py-3.5 rounded-2xl bg-amber-400 border-2 border-amber-200 text-slate-950 font-display font-bold text-xl tracking-wide shadow-lg flex items-center justify-center gap-2 select-none touch-manipulation active:scale-[0.97] transition-transform duration-100 disabled:opacity-40 disabled:active:scale-100"
               >
                 <RotateCw className={`w-5 h-5 ${s.isSpinning ? 'animate-spin' : ''}`} />
                 <span>{s.isSpinning ? 'SPINNING ON TV…' : 'SPIN WHEEL!'}</span>
@@ -294,7 +300,7 @@ export const MobileHostRemote: React.FC<MobileHostRemoteProps> = ({
                 type="button"
                 onClick={cb.onAwardSolve}
                 disabled={s.roundSolved}
-                className="py-2.5 px-2.5 rounded-xl bg-emerald-500 border border-emerald-300 text-emerald-950 font-display font-bold text-sm flex items-center justify-center gap-1.5 select-none touch-manipulation active:scale-[0.97] transition-transform duration-100 disabled:opacity-35"
+                className="min-h-[44px] py-2.5 px-2.5 rounded-xl bg-emerald-500 border border-emerald-300 text-emerald-950 font-display font-bold text-sm flex items-center justify-center gap-1.5 select-none touch-manipulation active:scale-[0.97] transition-transform duration-100 disabled:opacity-35"
               >
                 <Check className="w-4 h-4 stroke-[3]" />
                 <span>Correct (+500)</span>
@@ -303,7 +309,7 @@ export const MobileHostRemote: React.FC<MobileHostRemoteProps> = ({
                 type="button"
                 onClick={cb.onIncorrectGuess}
                 disabled={s.roundSolved || s.isSpinning || s.isInputLocked}
-                className="py-2.5 px-2.5 rounded-xl bg-rose-600 border border-rose-400 text-rose-50 font-display font-bold text-sm flex items-center justify-center gap-1.5 select-none touch-manipulation active:scale-[0.97] transition-transform duration-100 disabled:opacity-35"
+                className="min-h-[44px] py-2.5 px-2.5 rounded-xl bg-rose-600 border border-rose-400 text-rose-50 font-display font-bold text-sm flex items-center justify-center gap-1.5 select-none touch-manipulation active:scale-[0.97] transition-transform duration-100 disabled:opacity-35"
               >
                 <X className="w-4 h-4 stroke-[3]" />
                 <span>Wrong (-200)</span>
@@ -316,7 +322,7 @@ export const MobileHostRemote: React.FC<MobileHostRemoteProps> = ({
                 type="button"
                 onClick={cb.onRevealHintLetter}
                 disabled={s.roundSolved || s.remainingHintCount === 0}
-                className="py-2 px-1.5 rounded-xl bg-sky-700 border border-sky-400/80 text-sky-50 text-[11px] font-bold flex flex-col items-center justify-center gap-0.5 select-none touch-manipulation active:scale-[0.96] transition-transform duration-100 disabled:opacity-35"
+                className="min-h-[44px] py-2 px-1.5 rounded-xl bg-sky-700 border border-sky-400/80 text-sky-50 text-[11px] font-bold flex flex-col items-center justify-center gap-0.5 select-none touch-manipulation active:scale-[0.96] transition-transform duration-100 disabled:opacity-35"
               >
                 <Lightbulb className="w-3.5 h-3.5" />
                 <span>Hint ({s.remainingHintCount})</span>
@@ -326,7 +332,7 @@ export const MobileHostRemote: React.FC<MobileHostRemoteProps> = ({
                 type="button"
                 onClick={cb.onRevealAnswer}
                 disabled={s.roundSolved}
-                className="py-2 px-1.5 rounded-xl bg-amber-900 border border-amber-500/80 text-amber-100 text-[11px] font-bold flex flex-col items-center justify-center gap-0.5 select-none touch-manipulation active:scale-[0.96] transition-transform duration-100 disabled:opacity-35"
+                className="min-h-[44px] py-2 px-1.5 rounded-xl bg-amber-900 border border-amber-500/80 text-amber-100 text-[11px] font-bold flex flex-col items-center justify-center gap-0.5 select-none touch-manipulation active:scale-[0.96] transition-transform duration-100 disabled:opacity-35"
               >
                 <Sparkles className="w-3.5 h-3.5" />
                 <span>Reveal (0)</span>
@@ -336,7 +342,7 @@ export const MobileHostRemote: React.FC<MobileHostRemoteProps> = ({
                 type="button"
                 onClick={cb.onToggleClue}
                 disabled={s.roundSolved}
-                className={`py-2 px-1.5 rounded-xl border text-[11px] font-bold flex flex-col items-center justify-center gap-0.5 select-none touch-manipulation active:scale-[0.96] transition-transform duration-100 disabled:opacity-35 ${
+                className={`min-h-[44px] py-2 px-1.5 rounded-xl border text-[11px] font-bold flex flex-col items-center justify-center gap-0.5 select-none touch-manipulation active:scale-[0.96] transition-transform duration-100 disabled:opacity-35 ${
                   s.showClue
                     ? 'bg-amber-950/70 border-amber-400 text-amber-200'
                     : 'bg-slate-800 border-slate-600 text-slate-200'
@@ -350,7 +356,7 @@ export const MobileHostRemote: React.FC<MobileHostRemoteProps> = ({
                 type="button"
                 onClick={cb.onToggleStageView}
                 disabled={!s.canToggleStageView}
-                className="py-2 px-1.5 rounded-xl bg-slate-800 border border-slate-600 text-slate-100 text-[11px] font-bold flex flex-col items-center justify-center gap-0.5 select-none touch-manipulation active:scale-[0.96] transition-transform duration-100 disabled:opacity-35"
+                className="min-h-[44px] py-2 px-1.5 rounded-xl bg-slate-800 border border-slate-600 text-slate-100 text-[11px] font-bold flex flex-col items-center justify-center gap-0.5 select-none touch-manipulation active:scale-[0.96] transition-transform duration-100 disabled:opacity-35"
               >
                 <Tv className="w-3.5 h-3.5" />
                 <span>{s.isLettersView ? 'To Wheel' : 'Letters'}</span>
@@ -421,7 +427,7 @@ export const MobileHostRemote: React.FC<MobileHostRemoteProps> = ({
               <button
                 type="button"
                 onClick={cb.onResetScores}
-                className="rounded-lg bg-slate-800 border border-slate-600 px-3 py-1.5 text-xs font-bold text-slate-200 select-none touch-manipulation active:scale-[0.96] transition-transform duration-100"
+                className="min-h-[44px] rounded-lg bg-slate-800 border border-slate-600 px-3 py-1.5 text-xs font-bold text-slate-200 select-none touch-manipulation active:scale-[0.96] transition-transform duration-100"
               >
                 Reset Scores
               </button>
@@ -442,7 +448,7 @@ export const MobileHostRemote: React.FC<MobileHostRemoteProps> = ({
                     <button
                       type="button"
                       onClick={() => cb.onSelectTeam(idx)}
-                      className="flex-1 min-w-0 flex items-center gap-2.5 text-left select-none touch-manipulation active:scale-[0.98] transition-transform duration-100"
+                      className="min-h-[44px] flex-1 min-w-0 flex items-center gap-2.5 text-left select-none touch-manipulation active:scale-[0.98] transition-transform duration-100"
                     >
                       <span
                         className="w-4 h-4 rounded-full ring-2 ring-white/60 shrink-0"
@@ -467,14 +473,14 @@ export const MobileHostRemote: React.FC<MobileHostRemoteProps> = ({
                     <button
                       type="button"
                       onClick={() => cb.onAdjustTeamScore(idx, -100)}
-                      className="py-2 rounded-xl bg-slate-800 border border-slate-600 font-mono font-bold text-sm text-rose-300 select-none touch-manipulation active:scale-[0.96] transition-transform duration-100"
+                      className="min-h-[44px] py-2 rounded-xl bg-slate-800 border border-slate-600 font-mono font-bold text-sm text-rose-300 select-none touch-manipulation active:scale-[0.96] transition-transform duration-100"
                     >
                       -100 PTS
                     </button>
                     <button
                       type="button"
                       onClick={() => cb.onAdjustTeamScore(idx, 100)}
-                      className="py-2 rounded-xl bg-slate-800 border border-slate-600 font-mono font-bold text-sm text-[#FACC15] select-none touch-manipulation active:scale-[0.96] transition-transform duration-100"
+                      className="min-h-[44px] py-2 rounded-xl bg-slate-800 border border-slate-600 font-mono font-bold text-sm text-[#FACC15] select-none touch-manipulation active:scale-[0.96] transition-transform duration-100"
                     >
                       +100 PTS
                     </button>
@@ -493,7 +499,7 @@ export const MobileHostRemote: React.FC<MobileHostRemoteProps> = ({
                 type="button"
                 onClick={cb.onPreviousRound}
                 disabled={s.roundIndex <= 0}
-                className="py-3 rounded-xl bg-slate-800 border border-slate-600 font-bold text-sm text-white flex items-center justify-center gap-1 select-none touch-manipulation active:scale-[0.97] transition-transform duration-100 disabled:opacity-35"
+                className="min-h-[44px] py-3 rounded-xl bg-slate-800 border border-slate-600 font-bold text-sm text-white flex items-center justify-center gap-1 select-none touch-manipulation active:scale-[0.97] transition-transform duration-100 disabled:opacity-35"
               >
                 <ChevronLeft className="w-4 h-4" />
                 <span>Prev Round</span>
@@ -502,7 +508,7 @@ export const MobileHostRemote: React.FC<MobileHostRemoteProps> = ({
                 type="button"
                 onClick={cb.onNextRound}
                 disabled={s.roundIndex >= s.totalRounds - 1}
-                className="py-3 rounded-xl bg-indigo-600 border border-indigo-400 font-bold text-sm text-white flex items-center justify-center gap-1 select-none touch-manipulation active:scale-[0.97] transition-transform duration-100 disabled:opacity-35"
+                className="min-h-[44px] py-3 rounded-xl bg-indigo-600 border border-indigo-400 font-bold text-sm text-white flex items-center justify-center gap-1 select-none touch-manipulation active:scale-[0.97] transition-transform duration-100 disabled:opacity-35"
               >
                 <span>Next Round</span>
                 <ChevronRight className="w-4 h-4" />
@@ -524,7 +530,7 @@ export const MobileHostRemote: React.FC<MobileHostRemoteProps> = ({
                       key={themeId}
                       type="button"
                       onClick={() => cb.onSelectTheme(themeId)}
-                      className={`py-2.5 px-3 rounded-xl border text-left text-xs font-bold flex items-center gap-2 select-none touch-manipulation active:scale-[0.97] transition-transform duration-100 ${
+                      className={`min-h-[44px] py-2.5 px-3 rounded-xl border text-left text-xs font-bold flex items-center gap-2 select-none touch-manipulation active:scale-[0.97] transition-transform duration-100 ${
                         active
                           ? 'bg-amber-950/60 border-amber-400 text-amber-200'
                           : 'bg-slate-800 border-slate-700 text-slate-200'
@@ -557,7 +563,7 @@ export const MobileHostRemote: React.FC<MobileHostRemoteProps> = ({
                         onJumpToRound(idx);
                         setActiveTab('play');
                       }}
-                      className={`w-full rounded-xl border px-3 py-2 text-left select-none touch-manipulation active:scale-[0.98] transition-transform duration-100 ${
+                      className={`min-h-[44px] w-full rounded-xl border px-3 py-2 text-left select-none touch-manipulation active:scale-[0.98] transition-transform duration-100 ${
                         current
                           ? 'bg-indigo-950/70 border-indigo-400 text-white'
                           : 'bg-slate-800/70 border-slate-700/80 text-slate-200'
@@ -622,7 +628,7 @@ export const MobileHostRemote: React.FC<MobileHostRemoteProps> = ({
                 <button
                   type="submit"
                   disabled={!normalizeRoomCode(roomInput)}
-                  className="shrink-0 rounded-xl bg-emerald-500 border border-emerald-300 px-4 py-2.5 text-sm font-bold text-emerald-950 select-none touch-manipulation active:scale-[0.97] transition-transform duration-100 disabled:opacity-40"
+                  className="min-h-[44px] shrink-0 rounded-xl bg-emerald-500 border border-emerald-300 px-4 py-2.5 text-sm font-bold text-emerald-950 select-none touch-manipulation active:scale-[0.97] transition-transform duration-100 disabled:opacity-40"
                 >
                   Connect
                 </button>
@@ -640,7 +646,7 @@ export const MobileHostRemote: React.FC<MobileHostRemoteProps> = ({
                       setRoomInput('');
                       onDisconnectRoom();
                     }}
-                    className="text-rose-300 font-bold select-none touch-manipulation"
+                    className="min-h-[44px] text-rose-300 font-bold select-none touch-manipulation"
                   >
                     Disconnect
                   </button>
@@ -651,7 +657,7 @@ export const MobileHostRemote: React.FC<MobileHostRemoteProps> = ({
                 <button
                   type="button"
                   onClick={cb.onOpenTvTab}
-                  className="py-2.5 px-3 rounded-xl bg-teal-800 border border-teal-500 text-teal-50 text-xs font-bold flex items-center justify-center gap-1.5 select-none touch-manipulation active:scale-[0.97] transition-transform duration-100"
+                  className="min-h-[44px] py-2.5 px-3 rounded-xl bg-teal-800 border border-teal-500 text-teal-50 text-xs font-bold flex items-center justify-center gap-1.5 select-none touch-manipulation active:scale-[0.97] transition-transform duration-100"
                 >
                   <Tv className="w-3.5 h-3.5" />
                   <span>Open TV Screen</span>
@@ -659,7 +665,7 @@ export const MobileHostRemote: React.FC<MobileHostRemoteProps> = ({
                 <button
                   type="button"
                   onClick={cb.onCopyTvUrl}
-                  className="py-2.5 px-3 rounded-xl bg-slate-800 border border-slate-600 text-slate-100 text-xs font-bold flex items-center justify-center gap-1.5 select-none touch-manipulation active:scale-[0.97] transition-transform duration-100"
+                  className="min-h-[44px] py-2.5 px-3 rounded-xl bg-slate-800 border border-slate-600 text-slate-100 text-xs font-bold flex items-center justify-center gap-1.5 select-none touch-manipulation active:scale-[0.97] transition-transform duration-100"
                 >
                   <Copy className="w-3.5 h-3.5" />
                   <span>Copy TV Link</span>
@@ -677,7 +683,7 @@ export const MobileHostRemote: React.FC<MobileHostRemoteProps> = ({
                 <button
                   type="button"
                   onClick={cb.onToggleRequireSpin}
-                  className={`py-2.5 px-3 rounded-xl border text-xs font-bold select-none touch-manipulation active:scale-[0.97] transition-transform duration-100 ${
+                  className={`min-h-[44px] py-2.5 px-3 rounded-xl border text-xs font-bold select-none touch-manipulation active:scale-[0.97] transition-transform duration-100 ${
                     s.requireSpin
                       ? 'bg-amber-950/60 border-amber-400 text-amber-200'
                       : 'bg-slate-800 border-slate-700 text-slate-300'
@@ -689,7 +695,7 @@ export const MobileHostRemote: React.FC<MobileHostRemoteProps> = ({
                 <button
                   type="button"
                   onClick={cb.onToggleFreeVowels}
-                  className={`py-2.5 px-3 rounded-xl border text-xs font-bold select-none touch-manipulation active:scale-[0.97] transition-transform duration-100 ${
+                  className={`min-h-[44px] py-2.5 px-3 rounded-xl border text-xs font-bold select-none touch-manipulation active:scale-[0.97] transition-transform duration-100 ${
                     s.freeVowels
                       ? 'bg-emerald-950/60 border-emerald-400 text-emerald-200'
                       : 'bg-amber-950/60 border-amber-400 text-amber-200'
@@ -701,7 +707,7 @@ export const MobileHostRemote: React.FC<MobileHostRemoteProps> = ({
                 <button
                   type="button"
                   onClick={cb.onToggleSound}
-                  className={`col-span-2 py-2.5 px-3 rounded-xl border text-xs font-bold flex items-center justify-center gap-2 select-none touch-manipulation active:scale-[0.97] transition-transform duration-100 ${
+                  className={`min-h-[44px] col-span-2 py-2.5 px-3 rounded-xl border text-xs font-bold flex items-center justify-center gap-2 select-none touch-manipulation active:scale-[0.97] transition-transform duration-100 ${
                     s.soundEnabled
                       ? 'bg-amber-950/60 border-amber-400 text-amber-200'
                       : 'bg-slate-800 border-slate-700 text-slate-300'
@@ -726,7 +732,7 @@ export const MobileHostRemote: React.FC<MobileHostRemoteProps> = ({
               <button
                 type="button"
                 onClick={cb.onOpenJsonPicker}
-                className="w-full py-3 rounded-xl bg-indigo-600 border border-indigo-400 text-white text-sm font-bold flex items-center justify-center gap-2 select-none touch-manipulation active:scale-[0.97] transition-transform duration-100"
+                className="min-h-[44px] w-full py-3 rounded-xl bg-indigo-600 border border-indigo-400 text-white text-sm font-bold flex items-center justify-center gap-2 select-none touch-manipulation active:scale-[0.97] transition-transform duration-100"
               >
                 <FileUp className="w-4 h-4" />
                 <span>Load .json Game Pack</span>
@@ -736,7 +742,7 @@ export const MobileHostRemote: React.FC<MobileHostRemoteProps> = ({
                 <button
                   type="button"
                   onClick={cb.onBackToCreate}
-                  className="py-2.5 px-3 rounded-xl bg-slate-800 border border-slate-600 text-slate-100 text-xs font-bold flex items-center justify-center gap-1.5 select-none touch-manipulation active:scale-[0.97] transition-transform duration-100"
+                  className="min-h-[44px] py-2.5 px-3 rounded-xl bg-slate-800 border border-slate-600 text-slate-100 text-xs font-bold flex items-center justify-center gap-1.5 select-none touch-manipulation active:scale-[0.97] transition-transform duration-100"
                 >
                   <PenLine className="w-3.5 h-3.5" />
                   <span>Edit Pack</span>
@@ -746,7 +752,7 @@ export const MobileHostRemote: React.FC<MobileHostRemoteProps> = ({
                   <button
                     type="button"
                     onClick={onOpenTutorial}
-                    className="py-2.5 px-3 rounded-xl bg-slate-800 border border-slate-600 text-slate-100 text-xs font-bold flex items-center justify-center gap-1.5 select-none touch-manipulation active:scale-[0.97] transition-transform duration-100"
+                    className="min-h-[44px] py-2.5 px-3 rounded-xl bg-slate-800 border border-slate-600 text-slate-100 text-xs font-bold flex items-center justify-center gap-1.5 select-none touch-manipulation active:scale-[0.97] transition-transform duration-100"
                   >
                     <HelpCircle className="w-3.5 h-3.5" />
                     <span>Tutorial</span>
@@ -758,7 +764,7 @@ export const MobileHostRemote: React.FC<MobileHostRemoteProps> = ({
                 <button
                   type="button"
                   onClick={onSwitchToDesktopConsole}
-                  className="w-full py-2.5 px-3 rounded-xl bg-slate-950 border border-slate-700 text-slate-300 text-xs font-bold flex items-center justify-center gap-1.5 select-none touch-manipulation active:scale-[0.97] transition-transform duration-100"
+                  className="min-h-[44px] w-full py-2.5 px-3 rounded-xl bg-slate-950 border border-slate-700 text-slate-300 text-xs font-bold flex items-center justify-center gap-1.5 select-none touch-manipulation active:scale-[0.97] transition-transform duration-100"
                 >
                   <Monitor className="w-3.5 h-3.5" />
                   <span>Switch to Desktop Phaser Console</span>
@@ -795,7 +801,7 @@ export const MobileHostRemote: React.FC<MobileHostRemoteProps> = ({
                 key={id}
                 type="button"
                 onClick={() => setActiveTab(id)}
-                className={`py-2 rounded-xl flex flex-col items-center justify-center gap-0.5 text-[11px] font-bold select-none touch-manipulation active:scale-[0.95] transition-transform duration-100 ${
+                className={`min-h-[44px] py-2 rounded-xl flex flex-col items-center justify-center gap-0.5 text-[11px] font-bold select-none touch-manipulation active:scale-[0.95] transition-transform duration-100 ${
                   active
                     ? 'bg-amber-400/15 text-amber-300 border border-amber-400/40'
                     : 'text-slate-400 border border-transparent'

@@ -14,16 +14,32 @@ import com.getcapacitor.BridgeActivity;
 
 import org.json.JSONObject;
 
+import java.util.concurrent.atomic.AtomicBoolean;
+
 public class MainActivity extends BridgeActivity {
 
     private static final String TAG = "WheelOfFortune";
     private static final String BRIDGE_NAME = "__ANDROID_PRESENTER_BRIDGE__";
     private static final String DEFAULT_SERVER_URL = "https://localhost";
     private static final String TV_VIEW_PATH = "/?view=tv";
+    private static final long DISPLAY_DEBOUNCE_MS = 250L;
 
     private DisplayManager displayManager;
     private DisplayManager.DisplayListener displayListener;
     private TvPresentation tvPresentation;
+
+    /**
+     * Presentation state readable from any thread: the host WebView evaluates bridge
+     * methods on its own JavaBridge thread, so a plain field would race.
+     */
+    private final AtomicBoolean externalDisplayConnected = new AtomicBoolean(false);
+    private final Handler mainHandler = new Handler(Looper.getMainLooper());
+
+    /** Debounced reconciliation so HDMI/Cast mode flapping cannot thrash the presentation. */
+    private final Runnable syncPresentationRunnable = this::syncPresentationDisplay;
+
+    private boolean lastNotifiedConnected = false;
+    private int presentationDisplayId = Display.DEFAULT_DISPLAY;
 
     @Override
     public void onCreate(Bundle savedInstanceState) {
@@ -35,20 +51,28 @@ public class MainActivity extends BridgeActivity {
             displayListener = new DisplayManager.DisplayListener() {
                 @Override
                 public void onDisplayAdded(int displayId) {
+                    // A TV appearing must be reconciled immediately.
+                    mainHandler.removeCallbacks(syncPresentationRunnable);
                     syncPresentationDisplay();
                 }
 
                 @Override
                 public void onDisplayRemoved(int displayId) {
+                    mainHandler.removeCallbacks(syncPresentationRunnable);
                     syncPresentationDisplay();
                 }
 
                 @Override
                 public void onDisplayChanged(int displayId) {
-                    syncPresentationDisplay();
+                    // Mode/state churn on unrelated displays must not touch the presentation.
+                    if (displayId != presentationDisplayId) {
+                        return;
+                    }
+                    mainHandler.removeCallbacks(syncPresentationRunnable);
+                    mainHandler.postDelayed(syncPresentationRunnable, DISPLAY_DEBOUNCE_MS);
                 }
             };
-            displayManager.registerDisplayListener(displayListener, new Handler(Looper.getMainLooper()));
+            displayManager.registerDisplayListener(displayListener, mainHandler);
         }
 
         WebView hostWebView = getHostWebView();
@@ -64,15 +88,17 @@ public class MainActivity extends BridgeActivity {
         @JavascriptInterface
         public void postMessage(final String jsonPayload) {
             runOnUiThread(() -> {
-                if (tvPresentation != null) {
-                    tvPresentation.deliverMessageFromHost(jsonPayload);
+                TvPresentation presentation = tvPresentation;
+                if (presentation != null) {
+                    presentation.deliverMessageFromHost(jsonPayload);
                 }
             });
         }
 
         @JavascriptInterface
         public boolean isExternalDisplayConnected() {
-            return tvPresentation != null && tvPresentation.isShowing();
+            // Called off the UI thread: the AtomicBoolean read is race free.
+            return externalDisplayConnected.get();
         }
     }
 
@@ -85,8 +111,13 @@ public class MainActivity extends BridgeActivity {
         Display[] presentationDisplays = displayManager.getDisplays(DisplayManager.DISPLAY_CATEGORY_PRESENTATION);
 
         if (presentationDisplays.length > 0) {
+            Display target = presentationDisplays[0];
             if (tvPresentation == null) {
-                showTvPresentation(presentationDisplays[0]);
+                showTvPresentation(target);
+            } else if (presentationDisplayId != target.getDisplayId()) {
+                // The HDMI/Cast target changed: move the TV screen across.
+                dismissTvPresentation();
+                showTvPresentation(target);
             }
         } else if (tvPresentation != null) {
             dismissTvPresentation();
@@ -110,25 +141,51 @@ public class MainActivity extends BridgeActivity {
             getBridge().getLocalServer(),
             this::deliverMessageToHost
         );
+
         presentation.setOnDismissListener(dialog -> {
+            // B5: a TV pulled off the HDMI port (or a cast session ending) must reach the
+            // teacher's phone, otherwise the remote keeps talking to a dead screen.
             if (tvPresentation == dialog) {
                 tvPresentation = null;
             }
+            externalDisplayConnected.set(false);
+            notifyDisplayChanged(false);
+            mainHandler.removeCallbacks(syncPresentationRunnable);
+            mainHandler.post(syncPresentationRunnable);
         });
+
+        // Assign before showing so bridge calls and lifecycle callbacks always see
+        // the live dialog instead of a half-created presentation.
+        tvPresentation = presentation;
+        presentationDisplayId = display.getDisplayId();
 
         try {
             presentation.show();
-            tvPresentation = presentation;
+            externalDisplayConnected.set(true);
             notifyDisplayChanged(true);
         } catch (Exception e) {
             Log.w(TAG, "Unable to show the TV presentation on display " + display.getDisplayId(), e);
             tvPresentation = null;
+            externalDisplayConnected.set(false);
+            notifyDisplayChanged(false);
+            try {
+                // A failed show can still own a window: release it so no WebView leaks.
+                presentation.dismiss();
+            } catch (Exception dismissError) {
+                Log.w(TAG, "Unable to dismiss the failed TV presentation", dismissError);
+            }
         }
     }
 
     private void dismissTvPresentation() {
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            mainHandler.post(this::dismissTvPresentation);
+            return;
+        }
+
         TvPresentation presentation = tvPresentation;
         tvPresentation = null;
+        externalDisplayConnected.set(false);
         if (presentation != null) {
             try {
                 presentation.dismiss();
@@ -153,6 +210,12 @@ public class MainActivity extends BridgeActivity {
 
     /** Notifies the host web view that an external display was attached or detached. */
     private void notifyDisplayChanged(boolean connected) {
+        // Display callbacks fire in bursts; the teacher's phone only needs transitions.
+        if (connected == lastNotifiedConnected) {
+            return;
+        }
+        lastNotifiedConnected = connected;
+
         WebView hostWebView = getHostWebView();
         if (hostWebView == null) {
             return;
@@ -172,11 +235,32 @@ public class MainActivity extends BridgeActivity {
     }
 
     @Override
+    public void onPause() {
+        // Physical TVs keep the secondary WebView running unless it is paused with its host.
+        if (tvPresentation != null) {
+            tvPresentation.pauseWebView();
+        }
+        super.onPause();
+    }
+
+    @Override
+    public void onResume() {
+        super.onResume();
+        if (tvPresentation != null) {
+            tvPresentation.resumeWebView();
+        }
+        syncPresentationDisplay();
+    }
+
+    @Override
     public void onDestroy() {
+        mainHandler.removeCallbacks(syncPresentationRunnable);
+
         if (displayManager != null && displayListener != null) {
             displayManager.unregisterDisplayListener(displayListener);
             displayListener = null;
         }
+
         dismissTvPresentation();
         super.onDestroy();
     }
