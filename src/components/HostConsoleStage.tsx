@@ -7,6 +7,7 @@ import type {
   HostConsoleState,
 } from '../phaser/HostConsoleScene';
 import type { HostMenuLoadNotice } from '../phaser/HostMenuOverlay';
+import { computeAdaptiveRenderScale } from '../phaser/uiKit';
 import type { StageThemeId } from '../types/gamePack';
 
 export type { HostConsoleCallbacks, HostConsoleState } from '../phaser/HostConsoleScene';
@@ -31,8 +32,13 @@ export const HostConsoleStage = React.forwardRef<HostConsoleStageHandle, HostCon
     const callbacksRef = useRef(callbacks);
     const latestStateRef = useRef(consoleState);
 
-    callbacksRef.current = callbacks;
-    latestStateRef.current = consoleState;
+    // Refs are synced after commit instead of during render: React 19 can run a
+    // render pass without committing it, and the scene callbacks must always
+    // read the props of the render that actually reached the screen.
+    useEffect(() => {
+      callbacksRef.current = callbacks;
+      latestStateRef.current = consoleState;
+    });
 
     useImperativeHandle(ref, () => ({
       setDraggingJson: (dragging) => sceneRef.current?.setDraggingJson(dragging),
@@ -42,6 +48,12 @@ export const HostConsoleStage = React.forwardRef<HostConsoleStageHandle, HostCon
     useEffect(() => {
       const mount = mountRef.current;
       if (!mount) return;
+
+      let cancelled = false;
+      // The scene camera zooms by STAGE_RENDER_SCALE, so the backing store must
+      // keep that exact geometry. Only the GPU smoothing budget adapts to the
+      // device, which is what antialiasGL controls.
+      const antialiasGL = computeAdaptiveRenderScale(STAGE_RENDER_SCALE) > 1.25;
 
       const scene = new HostConsoleScene(
         {
@@ -69,6 +81,7 @@ export const HostConsoleStage = React.forwardRef<HostConsoleStageHandle, HostCon
           onOpenJsonPicker: () => callbacksRef.current.onOpenJsonPicker(),
           onBackToCreate: () => callbacksRef.current.onBackToCreate(),
           onReady: () => {
+            if (cancelled) return;
             scene.syncState(latestStateRef.current);
             callbacksRef.current.onReady?.();
           },
@@ -88,10 +101,9 @@ export const HostConsoleStage = React.forwardRef<HostConsoleStageHandle, HostCon
         width: canvasWidth,
         height: canvasHeight,
         backgroundColor: '#0B1222',
-        antialias: true,
         render: {
           antialias: true,
-          antialiasGL: true,
+          antialiasGL,
           pixelArt: false,
           roundPixels: false,
         },
@@ -105,11 +117,29 @@ export const HostConsoleStage = React.forwardRef<HostConsoleStageHandle, HostCon
       });
       gameRef.current = game;
 
+      // Phaser only creates the canvas once it boots, so this can be undefined
+      // for a frame when the engine defers boot to DOMContentLoaded.
+      const canvas: HTMLCanvasElement | undefined = game.canvas;
+      // Browsers only rebuild a lost WebGL context when the event is cancelled;
+      // without preventDefault the console stays a silent black rectangle.
+      const handleContextLost = (event: Event) => {
+        event.preventDefault();
+      };
+      const handleContextRestored = () => {
+        if (cancelled) return;
+        game.scale.refresh();
+      };
+      canvas?.addEventListener('webglcontextlost', handleContextLost, false);
+      canvas?.addEventListener('webglcontextrestored', handleContextRestored, false);
+
       const handleResize = () => game.scale.refresh();
       window.addEventListener('resize', handleResize);
 
       return () => {
+        cancelled = true;
         window.removeEventListener('resize', handleResize);
+        canvas?.removeEventListener('webglcontextlost', handleContextLost, false);
+        canvas?.removeEventListener('webglcontextrestored', handleContextRestored, false);
         sceneRef.current = null;
         game.destroy(true);
         gameRef.current = null;

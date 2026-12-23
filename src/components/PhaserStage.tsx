@@ -10,6 +10,7 @@ import {
   HostMenuLoadNotice,
   HostMenuOverlayCallbacks,
 } from '../phaser/HostMenuOverlay';
+import { computeAdaptiveRenderScale } from '../phaser/uiKit';
 import { StageThemeId, WheelWedgeConfig } from '../types/gamePack';
 
 export interface PhaserStageHandle {
@@ -78,16 +79,21 @@ export const PhaserStage = React.forwardRef<PhaserStageHandle, PhaserStageProps>
     const latestStateRef = useRef(stageState);
     const onReadyRef = useRef(onReady);
 
-    onSpinCompleteRef.current = onSpinComplete;
-    onWheelHubClickRef.current = onWheelHubClick;
-    onLetterClickRef.current = onLetterClick;
-    onTeamPodiumClickRef.current = onTeamPodiumClick;
-    onNextRoundClickRef.current = onNextRoundClick;
-    onToggleStageViewClickRef.current = onToggleStageViewClick;
-    onStageViewModeChangeRef.current = onStageViewModeChange;
-    hostMenuCallbacksRef.current = hostMenuCallbacks;
-    latestStateRef.current = stageState;
-    onReadyRef.current = onReady;
+    // Refs are synced after commit instead of during render: React 19 can run a
+    // render pass without committing it, and the scene callbacks must always
+    // read the props of the render that actually reached the screen.
+    useEffect(() => {
+      onSpinCompleteRef.current = onSpinComplete;
+      onWheelHubClickRef.current = onWheelHubClick;
+      onLetterClickRef.current = onLetterClick;
+      onTeamPodiumClickRef.current = onTeamPodiumClick;
+      onNextRoundClickRef.current = onNextRoundClick;
+      onToggleStageViewClickRef.current = onToggleStageViewClick;
+      onStageViewModeChangeRef.current = onStageViewModeChange;
+      hostMenuCallbacksRef.current = hostMenuCallbacks;
+      latestStateRef.current = stageState;
+      onReadyRef.current = onReady;
+    });
 
     useImperativeHandle(ref, () => ({
       triggerSpin: () => sceneRef.current?.triggerSpin(),
@@ -110,6 +116,12 @@ export const PhaserStage = React.forwardRef<PhaserStageHandle, PhaserStageProps>
     useEffect(() => {
       const mount = mountRef.current;
       if (!mount) return;
+
+      let cancelled = false;
+      // The scene camera zooms by STAGE_RENDER_SCALE, so the backing store must
+      // keep that exact geometry. Only the GPU smoothing budget adapts to the
+      // device, which is what antialiasGL controls.
+      const antialiasGL = computeAdaptiveRenderScale(STAGE_RENDER_SCALE) > 1.25;
 
       const scene = new ClassroomWheelScene({
         onSpinComplete: (wedge) => onSpinCompleteRef.current(wedge),
@@ -149,6 +161,7 @@ export const PhaserStage = React.forwardRef<PhaserStageHandle, PhaserStageProps>
           onCopyTvUrl: () => hostMenuCallbacksRef.current.onCopyTvUrl?.(),
         },
         onReady: () => {
+          if (cancelled) return;
           scene.syncState(latestStateRef.current);
           onReadyRef.current?.();
         },
@@ -164,10 +177,9 @@ export const PhaserStage = React.forwardRef<PhaserStageHandle, PhaserStageProps>
         width: canvasWidth,
         height: canvasHeight,
         backgroundColor: '#0F172A',
-        antialias: true,
         render: {
           antialias: true,
-          antialiasGL: true,
+          antialiasGL,
           pixelArt: false,
           roundPixels: false,
         },
@@ -181,11 +193,29 @@ export const PhaserStage = React.forwardRef<PhaserStageHandle, PhaserStageProps>
       });
       gameRef.current = game;
 
+      // Phaser only creates the canvas once it boots, so this can be undefined
+      // for a frame when the engine defers boot to DOMContentLoaded.
+      const canvas: HTMLCanvasElement | undefined = game.canvas;
+      // Browsers only rebuild a lost WebGL context when the event is cancelled;
+      // without preventDefault the stage stays a silent black rectangle.
+      const handleContextLost = (event: Event) => {
+        event.preventDefault();
+      };
+      const handleContextRestored = () => {
+        if (cancelled) return;
+        game.scale.refresh();
+      };
+      canvas?.addEventListener('webglcontextlost', handleContextLost, false);
+      canvas?.addEventListener('webglcontextrestored', handleContextRestored, false);
+
       const handleResize = () => game.scale.refresh();
       window.addEventListener('resize', handleResize);
 
       return () => {
+        cancelled = true;
         window.removeEventListener('resize', handleResize);
+        canvas?.removeEventListener('webglcontextlost', handleContextLost, false);
+        canvas?.removeEventListener('webglcontextrestored', handleContextRestored, false);
         sceneRef.current = null;
         game.destroy(true);
         gameRef.current = null;
