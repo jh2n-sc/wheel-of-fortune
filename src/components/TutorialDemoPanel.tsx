@@ -5,15 +5,22 @@ import {
   STAGE_THEMES,
   VOWELS,
 } from '../data/presets';
-import { GamePack, StageThemeId, WheelWedgeConfig } from '../types/gamePack';
+import type { GamePack, StageThemeId, WheelWedgeConfig } from '../types/gamePack';
 import {
   StageStatePayload,
   StageTeamState,
   StageViewMode,
 } from '../phaser/ClassroomWheelScene';
 import { HostMenuOverlayCallbacks } from '../phaser/HostMenuOverlay';
+import { isEditableEventTarget } from '../phaser/uiKit';
 import { PhaserStage, PhaserStageHandle } from './PhaserStage';
 import { soundEngine } from '../utils/sound';
+import { extractUniqueLetters } from '../utils/boardLayout';
+import {
+  computeControlPermissions,
+  resolveLetterPick,
+  resolveSpinWedge,
+} from '../utils/showSessionRules';
 import {
   ArrowRight,
   BookOpen,
@@ -104,7 +111,7 @@ const DEMO_PACK: GamePack = {
       clue: 'A friendly little dog who loves to wag its tail!',
     },
   ],
-  wedges: PRESCHOOL_FRIENDLY_WEDGES,
+  wedges: PRESCHOOL_FRIENDLY_WEDGES.map((wedge) => ({ ...wedge })),
 };
 
 /**
@@ -396,9 +403,8 @@ export const TutorialDemoPanel: React.FC<TutorialDemoPanelProps> = ({
 
   const handleExitDemo = useCallback(() => {
     exitBrowserFullscreen();
-    const exit = onExitDemo ?? onGoToCreate;
-    exit?.();
-  }, [onExitDemo, onGoToCreate]);
+    onExitDemo();
+  }, [onExitDemo]);
 
   const handleGoFullscreenTv = useCallback(() => {
     setIsTvFullscreen(true);
@@ -430,36 +436,43 @@ export const TutorialDemoPanel: React.FC<TutorialDemoPanelProps> = ({
     [clearSwingTimer]
   );
 
-  const demoUniqueLetters = useMemo(() => {
-    const chars = currentDemoPuzzle.phrase.toUpperCase().match(/[A-Z]/g) ?? [];
-    return Array.from(new Set(chars));
-  }, [currentDemoPuzzle.phrase]);
+  const demoUniqueLetters = useMemo(
+    () => extractUniqueLetters(currentDemoPuzzle.phrase),
+    [currentDemoPuzzle.phrase]
+  );
 
   const unrevealedDemoLetters = useMemo(
     () => demoUniqueLetters.filter((letter) => !demoRevealedLetters.includes(letter)),
     [demoUniqueLetters, demoRevealedLetters]
   );
 
-  const canBuyVowelNow =
-    demoStep !== 'ROUND_SOLVED' &&
-    demoStep !== 'SPINNING' &&
-    (demoWedge?.type === 'FREE_LETTER' || activeDemoTeam.score >= DEMO_PACK.vowelCost);
+  const controlPermissions = useMemo(
+    () =>
+      computeControlPermissions({
+        showStep: demoStep,
+        activeWedge: demoWedge,
+        currentScore: activeDemoTeam.score,
+        freeVowels: DEMO_PACK.freeVowels,
+        vowelCost: DEMO_PACK.vowelCost,
+      }),
+    [demoStep, demoWedge, activeDemoTeam.score]
+  );
 
   const handleSpin = useCallback(() => {
-    if (demoStep !== 'READY_TO_SPIN' || demoViewMode !== 'WHEEL_ACTIVE') return;
+    if (!controlPermissions.canSpin || demoViewMode !== 'WHEEL_ACTIVE') return;
     setDemoStep('SPINNING');
     setStatusMessage(`${activeDemoTeam.name} is spinning — watch where the red pointer lands!`);
     demoStageRef.current?.triggerSpin();
-  }, [demoStep, demoViewMode, activeDemoTeam.name]);
+  }, [controlPermissions.canSpin, demoViewMode, activeDemoTeam.name]);
 
   const toggleStageView = useCallback(() => {
-    if (demoStep === 'SPINNING' || demoStep === 'ROUND_SOLVED') return;
+    if (!controlPermissions.canToggleStageView) return;
     if (demoViewMode === 'WHEEL_ACTIVE') {
       demoStageRef.current?.swingToLetters();
     } else {
       demoStageRef.current?.swingToWheel(false);
     }
-  }, [demoStep, demoViewMode]);
+  }, [controlPermissions.canToggleStageView, demoViewMode]);
 
   const handleSolve = useCallback(
     (bonus = 500) => {
@@ -547,46 +560,57 @@ export const TutorialDemoPanel: React.FC<TutorialDemoPanelProps> = ({
 
   const handleSpinComplete = useCallback(
     (wedge: WheelWedgeConfig) => {
-      setDemoWedge(wedge);
+      const resolution = resolveSpinWedge(wedge, activeDemoTeam.score);
+      const nextTeamName = demoTeams[nextDemoTeamIndex].name;
 
-      if (wedge.type === 'OOPS_HALF') {
-        soundEngine.playOopsOrBankrupt();
-        const lost = Math.floor(activeDemoTeam.score / 2);
+      if (resolution.advanceTurn) {
+        setDemoWedge(null);
         setDemoTeams((prev) =>
           prev.map((team, idx) =>
-            idx === demoActiveTeam ? { ...team, score: team.score - lost } : team
+            idx === demoActiveTeam ? { ...team, score: resolution.nextScore } : team
           )
         );
-        demoStageRef.current?.showCallout(
-          'OOPS! -50%',
-          `${activeDemoTeam.name} loses half! ${demoTeams[nextDemoTeamIndex].name} is up next!`,
-          '#4C1D95',
-          '#FDE047'
-        );
         setDemoActiveTeam(nextDemoTeamIndex);
-        setDemoStep('READY_TO_SPIN');
-        setStatusMessage(
-          `OOPS! -50% halves ${activeDemoTeam.name}'s points. ${demoTeams[nextDemoTeamIndex].name} spins next.`
-        );
+        setDemoStep(resolution.nextStep);
+
+        if (resolution.outcomeKind === 'BANKRUPT') {
+          soundEngine.playOopsOrBankrupt();
+          demoStageRef.current?.showCallout(
+            'BANKRUPT!',
+            `${activeDemoTeam.name} loses every point! ${nextTeamName} is up next!`,
+            '#1E293B',
+            '#FCA5A5'
+          );
+          setStatusMessage(
+            `Bankrupt! ${activeDemoTeam.name} is back to zero, and ${nextTeamName} spins next.`
+          );
+        } else if (resolution.outcomeKind === 'OOPS_HALF') {
+          soundEngine.playOopsOrBankrupt();
+          demoStageRef.current?.showCallout(
+            'OOPS! -50%',
+            `${activeDemoTeam.name} loses half! ${nextTeamName} is up next!`,
+            '#4C1D95',
+            '#FDE047'
+          );
+          setStatusMessage(
+            `OOPS! -50% halves ${activeDemoTeam.name}'s points. ${nextTeamName} spins next.`
+          );
+        } else {
+          soundEngine.playWrongGuess();
+          demoStageRef.current?.showCallout(
+            'SKIP TURN!',
+            `Points stay safe! ${nextTeamName} is up next!`,
+            '#CBD5E1',
+            '#0F172A'
+          );
+          setStatusMessage(
+            `Skip Turn! ${activeDemoTeam.name} keeps every point, and ${nextTeamName} steps up.`
+          );
+        }
         return;
       }
 
-      if (wedge.type === 'SKIP_TURN') {
-        soundEngine.playWrongGuess();
-        demoStageRef.current?.showCallout(
-          'SKIP TURN!',
-          `Points stay safe! ${demoTeams[nextDemoTeamIndex].name} is up next!`,
-          '#CBD5E1',
-          '#0F172A'
-        );
-        setDemoActiveTeam(nextDemoTeamIndex);
-        setDemoStep('READY_TO_SPIN');
-        setStatusMessage(
-          `Skip Turn! ${activeDemoTeam.name} keeps every point, and ${demoTeams[nextDemoTeamIndex].name} steps up.`
-        );
-        return;
-      }
-
+      setDemoWedge(wedge);
       soundEngine.playBonusSparkle();
       demoStageRef.current?.showCallout(
         wedge.label,
@@ -594,7 +618,7 @@ export const TutorialDemoPanel: React.FC<TutorialDemoPanelProps> = ({
         wedge.color,
         wedge.textColor
       );
-      setDemoStep('PICK_LETTER');
+      setDemoStep(resolution.nextStep);
       setStatusMessage(
         `${activeDemoTeam.name} landed on ${wedge.label}. Call out a consonant to flip letters and earn points.`
       );
@@ -615,114 +639,96 @@ export const TutorialDemoPanel: React.FC<TutorialDemoPanelProps> = ({
   const handleLetterPick = useCallback(
     (letter: string) => {
       if (demoStep === 'ROUND_SOLVED' || demoStep === 'SPINNING') return;
-      const upper = letter.toUpperCase();
-      if (!/^[A-Z]$/.test(upper) || demoUsedLetters.has(upper)) return;
 
-      const isVowel = VOWELS.has(upper);
-      if (!isVowel && demoStep !== 'PICK_LETTER') return;
-      if (isVowel && demoWedge?.type !== 'FREE_LETTER' && activeDemoTeam.score < DEMO_PACK.vowelCost) {
+      const pick = resolveLetterPick({
+        phrase: currentDemoPuzzle.phrase,
+        letter,
+        wedge: demoWedge,
+        currentScore: activeDemoTeam.score,
+        freeVowels: DEMO_PACK.freeVowels,
+        vowelCost: DEMO_PACK.vowelCost,
+        // Every letter the class already called — misses included — comes back IGNORED.
+        revealedLetters: Array.from(demoUsedLetters),
+      });
+      if (pick.kind === 'IGNORED') return;
+
+      const isVowel = VOWELS.has(pick.letter);
+      if (isVowel ? !controlPermissions.canPickVowel : !controlPermissions.canPickConsonant) {
         return;
       }
 
-      const occurrences = currentDemoPuzzle.phrase
-        .toUpperCase()
-        .split('')
-        .filter((char) => char === upper).length;
+      const nextTeamName = demoTeams[nextDemoTeamIndex].name;
+      setDemoUsedLetters((prev) => new Set(prev).add(pick.letter));
 
-      setDemoUsedLetters((prev) => new Set(prev).add(upper));
-
-      if (isVowel) {
-        const cost = demoWedge?.type === 'FREE_LETTER' ? 0 : DEMO_PACK.vowelCost;
-        if (cost > 0) {
-          setDemoTeams((prev) =>
-            prev.map((team, idx) =>
-              idx === demoActiveTeam ? { ...team, score: Math.max(0, team.score - cost) } : team
-            )
-          );
-          demoStageRef.current?.showScoreBurst(demoActiveTeam, -cost);
-        }
-
-        if (occurrences > 0) {
-          const nextRevealed = Array.from(new Set([...demoRevealedLetters, upper]));
-          setDemoRevealedLetters(nextRevealed);
-          soundEngine.playLetterHit(occurrences);
-          demoStageRef.current?.celebrateMascot(false);
-          if (nextRevealed.length >= demoUniqueLetters.length) {
-            handleSolve(500);
-            return;
-          }
-          setDemoStep('READY_TO_SPIN');
-          setStatusMessage(
-            `Vowel "${upper}" unlocked${cost > 0 ? ` for ${cost} points` : ' for free'}! Spin again or solve the phrase.`
-          );
-        } else {
-          soundEngine.playWrongGuess();
-          demoStageRef.current?.showCallout(
-            `NO "${upper}"`,
-            `Turn passes to ${demoTeams[nextDemoTeamIndex].name}!`,
-            '#334155',
-            '#FFFFFF'
-          );
-          setDemoActiveTeam(nextDemoTeamIndex);
-          setDemoStep('READY_TO_SPIN');
-          setStatusMessage(
-            `There is no "${upper}" in this phrase. ${demoTeams[nextDemoTeamIndex].name} spins next.`
-          );
-          clearSwingTimer();
-          swingTimerRef.current = window.setTimeout(() => {
-            demoStageRef.current?.swingToWheel(false);
-          }, 900);
-        }
-        return;
-      }
-
-      if (occurrences > 0) {
-        const baseValue = demoWedge?.value && demoWedge.value > 0 ? demoWedge.value : 200;
-        const earned =
-          demoWedge?.type === 'DOUBLE_POINTS' ? occurrences * baseValue * 2 : occurrences * baseValue;
-        const nextRevealed = Array.from(new Set([...demoRevealedLetters, upper]));
-
-        setDemoRevealedLetters(nextRevealed);
+      if (pick.kind === 'HIT') {
+        setDemoRevealedLetters(Array.from(new Set([...demoRevealedLetters, pick.letter])));
         setDemoTeams((prev) =>
           prev.map((team, idx) =>
-            idx === demoActiveTeam ? { ...team, score: team.score + earned } : team
+            idx === demoActiveTeam ? { ...team, score: pick.nextScore } : team
           )
         );
-        soundEngine.playLetterHit(occurrences);
+        if (pick.vowelCostCharged > 0) {
+          demoStageRef.current?.showScoreBurst(demoActiveTeam, -pick.vowelCostCharged);
+        }
+        soundEngine.playLetterHit(pick.occurrences);
         demoStageRef.current?.celebrateMascot(false);
 
-        if (nextRevealed.length >= demoUniqueLetters.length) {
+        if (pick.completedPuzzle) {
           handleSolve(500);
           return;
         }
 
         setDemoStep('READY_TO_SPIN');
         setStatusMessage(
-          `${occurrences} "${upper}" flipped open (+${earned} points)! Spin again or solve the phrase.`
+          isVowel
+            ? `Vowel "${pick.letter}" unlocked${
+                pick.vowelCostCharged > 0 ? ` for ${pick.vowelCostCharged} points` : ' for free'
+              }! Spin again or solve the phrase.`
+            : `${pick.occurrences} "${pick.letter}" flipped open (+${pick.pointsEarned} points)! Spin again or solve the phrase.`
         );
-        clearSwingTimer();
-        swingTimerRef.current = window.setTimeout(() => {
-          demoStageRef.current?.swingToWheel(false);
-        }, 1100);
-      } else {
-        soundEngine.playWrongGuess();
-        demoStageRef.current?.sympathizeMascot();
-        demoStageRef.current?.showCallout(
-          `NO "${upper}"`,
-          `Good try! ${demoTeams[nextDemoTeamIndex].name} is up next!`,
-          '#334155',
-          '#FFFFFF'
-        );
-        setDemoActiveTeam(nextDemoTeamIndex);
-        setDemoStep('READY_TO_SPIN');
-        setStatusMessage(
-          `No "${upper}" on the board. Points stay safe, and ${demoTeams[nextDemoTeamIndex].name} spins next.`
-        );
-        clearSwingTimer();
-        swingTimerRef.current = window.setTimeout(() => {
-          demoStageRef.current?.swingToWheel(false);
-        }, 950);
+
+        if (!isVowel) {
+          clearSwingTimer();
+          swingTimerRef.current = window.setTimeout(() => {
+            demoStageRef.current?.swingToWheel(false);
+          }, 1100);
+        }
+        return;
       }
+
+      // MISS — the canonical rules already charged the vowel, if the class bought one.
+      setDemoTeams((prev) =>
+        prev.map((team, idx) =>
+          idx === demoActiveTeam ? { ...team, score: pick.nextScore } : team
+        )
+      );
+      if (pick.vowelCostCharged > 0) {
+        demoStageRef.current?.showScoreBurst(demoActiveTeam, -pick.vowelCostCharged);
+      }
+      soundEngine.playWrongGuess();
+      demoStageRef.current?.sympathizeMascot();
+      demoStageRef.current?.showCallout(
+        `NO "${pick.letter}"`,
+        `Good try! ${nextTeamName} is up next!`,
+        '#334155',
+        '#FFFFFF'
+      );
+
+      if (!pick.advanceTurn) {
+        setStatusMessage(
+          `No "${pick.letter}" in this phrase — the free-letter wedge keeps the turn.`
+        );
+        return;
+      }
+
+      setDemoActiveTeam(nextDemoTeamIndex);
+      setDemoWedge(null);
+      setDemoStep('READY_TO_SPIN');
+      setStatusMessage(`No "${pick.letter}" in this phrase. ${nextTeamName} spins next.`);
+      clearSwingTimer();
+      swingTimerRef.current = window.setTimeout(() => {
+        demoStageRef.current?.swingToWheel(false);
+      }, 950);
     },
     [
       demoStep,
@@ -732,11 +738,12 @@ export const TutorialDemoPanel: React.FC<TutorialDemoPanelProps> = ({
       currentDemoPuzzle.phrase,
       demoActiveTeam,
       demoRevealedLetters,
-      demoUniqueLetters.length,
       handleSolve,
       demoTeams,
       nextDemoTeamIndex,
       clearSwingTimer,
+      controlPermissions.canPickConsonant,
+      controlPermissions.canPickVowel,
     ]
   );
 
@@ -744,9 +751,8 @@ export const TutorialDemoPanel: React.FC<TutorialDemoPanelProps> = ({
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.defaultPrevented || showRulesBriefing) return;
-      if (event.target instanceof HTMLInputElement || event.target instanceof HTMLTextAreaElement) {
-        return;
-      }
+      // Buttons, links and form fields own their keys: never hijack Tab or Space on them.
+      if (isEditableEventTarget(event.target)) return;
       if (event.code === 'Space') {
         event.preventDefault();
         handleSpin();
@@ -777,10 +783,10 @@ export const TutorialDemoPanel: React.FC<TutorialDemoPanelProps> = ({
       roundSolved: demoStep === 'ROUND_SOLVED',
       roundRevealOnly: false,
       solvedByTeamName: demoSolvedBy,
-      canSpin: demoStep === 'READY_TO_SPIN' && demoViewMode === 'WHEEL_ACTIVE',
-      canPickConsonant: demoStep === 'PICK_LETTER',
-      canPickVowel: canBuyVowelNow,
-      canToggleStageView: demoStep !== 'SPINNING' && demoStep !== 'ROUND_SOLVED',
+      canSpin: controlPermissions.canSpin && demoViewMode === 'WHEEL_ACTIVE',
+      canPickConsonant: controlPermissions.canPickConsonant,
+      canPickVowel: controlPermissions.canPickVowel,
+      canToggleStageView: controlPermissions.canToggleStageView,
       freeVowels: false,
       vowelCost: DEMO_PACK.vowelCost,
       hideHostMenuButton: true,
@@ -796,7 +802,7 @@ export const TutorialDemoPanel: React.FC<TutorialDemoPanelProps> = ({
       demoStep,
       demoSolvedBy,
       demoViewMode,
-      canBuyVowelNow,
+      controlPermissions,
     ]
   );
 
