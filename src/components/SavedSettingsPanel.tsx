@@ -77,6 +77,9 @@ const savedAtFormatter = new Intl.DateTimeFormat('en-US', {
   minute: '2-digit',
 });
 
+/** Import notices fade on their own so stale news cannot mask a newer status. */
+const NOTICE_TIMEOUT_MS = 5000;
+
 function formatSavedAt(savedAt: number): string {
   if (!Number.isFinite(savedAt) || savedAt <= 0) return 'just now';
   return savedAtFormatter.format(new Date(savedAt));
@@ -128,6 +131,7 @@ export const SavedSettingsPanel: React.FC<SavedSettingsPanelProps> = ({
   onBackToMenu,
 }) => {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const noticeTimerRef = useRef<number | null>(null);
   const [selectedId, setSelectedId] = useState<string | null>(
     () => selectedPackId ?? savedPacks[0]?.id ?? null
   );
@@ -141,6 +145,33 @@ export const SavedSettingsPanel: React.FC<SavedSettingsPanelProps> = ({
     setSelectedId(selectedPackId ?? savedPacks[0]?.id ?? null);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedPackId]);
+
+  // Deleting or re-importing the library must never leave the launch deck
+  // pointing at an entry that no longer exists.
+  useEffect(() => {
+    if (selectedId === null) return;
+    if (savedPacks.some((entry) => entry.id === selectedId)) return;
+    setSelectedId(savedPacks[0]?.id ?? null);
+  }, [savedPacks, selectedId]);
+
+  useEffect(() => {
+    if (!notice) return undefined;
+
+    if (noticeTimerRef.current !== null) {
+      window.clearTimeout(noticeTimerRef.current);
+    }
+    noticeTimerRef.current = window.setTimeout(() => {
+      noticeTimerRef.current = null;
+      setNotice(null);
+    }, NOTICE_TIMEOUT_MS);
+
+    return () => {
+      if (noticeTimerRef.current !== null) {
+        window.clearTimeout(noticeTimerRef.current);
+        noticeTimerRef.current = null;
+      }
+    };
+  }, [notice]);
 
   const selectedEntry = savedPacks.find((entry) => entry.id === selectedId) ?? savedPacks[0] ?? null;
   const selectedPack = selectedEntry?.pack ?? currentPack;

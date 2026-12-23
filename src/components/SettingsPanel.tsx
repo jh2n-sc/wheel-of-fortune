@@ -1,4 +1,4 @@
-import React, { useId, useState } from 'react';
+import React, { useEffect, useId, useState } from 'react';
 import type { LucideIcon } from 'lucide-react';
 import {
   Download,
@@ -28,6 +28,7 @@ import {
 import { STAGE_THEMES } from '../data/presets';
 import type { AgePreset, StageThemeId } from '../types/gamePack';
 import type { AppSettings, AppThemeMode } from '../utils/appSettingsStorage';
+import { VOWEL_COST_MAX, VOWEL_COST_MIN, clampVowelCost } from '../utils/showSessionRules';
 import appLogoUrl from '../assets/images/app_logo.jpg';
 
 export interface SettingsPanelProps {
@@ -38,9 +39,6 @@ export interface SettingsPanelProps {
   onResetSettings: () => void;
   onExportAllSavedPacks: () => void;
 }
-
-const VOWEL_COST_MIN = 50;
-const VOWEL_COST_MAX = 500;
 
 /** Press feedback and paint-only transitions shared by every control on this page. */
 const PRESSABLE =
@@ -75,12 +73,10 @@ const AGE_LEVEL_OPTIONS: { value: AgePreset; label: string }[] = [
   { value: 'elementary', label: 'Grades 3–5 (Ages 8–11)' },
 ];
 
-const STAGE_THEME_OPTIONS: { value: StageThemeId; label: string }[] = [
-  { value: 'carnival', label: 'Carnival' },
-  { value: 'jungle', label: 'Jungle' },
-  { value: 'ocean', label: 'Ocean' },
-  { value: 'space', label: 'Space' },
-];
+/** Stage themes come from the same registry the wizard and stages use. */
+const STAGE_THEME_OPTIONS: { value: StageThemeId; label: string }[] = Object.values(
+  STAGE_THEMES
+).map((theme) => ({ value: theme.id, label: theme.name }));
 
 /** One-line product summary; the storage row states the offline behaviour. */
 const ABOUT_SUMMARY =
@@ -201,11 +197,20 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
   onExportAllSavedPacks,
 }) => {
   const [confirmResetOpen, setConfirmResetOpen] = useState(false);
+  // The field keeps its own text so multi-digit typing ("1" -> "15" -> "150")
+  // is never rewritten mid-keystroke by the committed number.
+  const [vowelCostInput, setVowelCostInput] = useState(() =>
+    String(settings.defaultVowelCost)
+  );
   const ageLevelId = useId();
   const stageThemeId = useId();
   const vowelCostId = useId();
 
   const runtimePlatform = detectRuntimePlatform();
+
+  useEffect(() => {
+    setVowelCostInput(String(settings.defaultVowelCost));
+  }, [settings.defaultVowelCost]);
 
   const handleAgeLevelChange = (event: React.ChangeEvent<HTMLSelectElement>) => {
     onUpdateSettings({ defaultAgeLevel: event.target.value as AgePreset });
@@ -215,12 +220,36 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
     onUpdateSettings({ defaultStageTheme: event.target.value as StageThemeId });
   };
 
+  const commitVowelCost = (raw: string) => {
+    const clamped = clampVowelCost(raw, settings.defaultVowelCost);
+    onUpdateSettings({ defaultVowelCost: clamped });
+    setVowelCostInput(String(clamped));
+  };
+
   const handleVowelCostChange = (event: React.ChangeEvent<HTMLInputElement>) => {
-    const next = Number(event.target.value);
-    if (!Number.isFinite(next)) return;
-    onUpdateSettings({
-      defaultVowelCost: Math.min(VOWEL_COST_MAX, Math.max(VOWEL_COST_MIN, Math.round(next))),
-    });
+    const next = event.target.value;
+    setVowelCostInput(next);
+
+    const parsed = Number(next);
+    if (
+      next.trim() !== '' &&
+      Number.isFinite(parsed) &&
+      parsed >= VOWEL_COST_MIN &&
+      parsed <= VOWEL_COST_MAX
+    ) {
+      // Valid, complete values commit instantly; partial typing waits for blur.
+      onUpdateSettings({ defaultVowelCost: Math.round(parsed) });
+    }
+  };
+
+  const handleVowelCostBlur = () => {
+    commitVowelCost(vowelCostInput);
+  };
+
+  const handleVowelCostKeyDown = (event: React.KeyboardEvent<HTMLInputElement>) => {
+    if (event.key !== 'Enter') return;
+    event.preventDefault();
+    commitVowelCost(vowelCostInput);
   };
 
   const handleConfirmReset = () => {
@@ -397,8 +426,10 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
                     min={VOWEL_COST_MIN}
                     max={VOWEL_COST_MAX}
                     step={50}
-                    value={settings.defaultVowelCost}
+                    value={vowelCostInput}
                     onChange={handleVowelCostChange}
+                    onBlur={handleVowelCostBlur}
+                    onKeyDown={handleVowelCostKeyDown}
                     className={`${FIELD_INPUT} ${FOCUS_RING} w-24 text-center font-mono tabular-nums`}
                   />
                   <span className="text-xs font-semibold text-slate-500 dark:text-slate-400">

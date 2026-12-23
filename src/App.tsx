@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   CLASSIC_ELEMENTARY_WEDGES,
   PRESCHOOL_FRIENDLY_WEDGES,
@@ -16,6 +16,7 @@ import {
   importJsonToLibrary,
   loadSavedPacks,
   savePackToLibrary,
+  subscribeSavedPacksStorage,
 } from './utils/savedPacksStorage';
 import {
   AppSettings,
@@ -23,6 +24,7 @@ import {
   resetAppSettings,
   resolveEffectiveTheme,
   saveAppSettings,
+  subscribeAppSettingsStorage,
 } from './utils/appSettingsStorage';
 import { soundEngine } from './utils/sound';
 import {
@@ -47,6 +49,13 @@ type ActivePanel = 'saved' | 'create_wizard' | 'demo' | 'settings' | 'play';
 type WizardMode = 'create' | 'edit';
 
 const DRAFT_STORAGE_KEY = 'classroom_wof_pack_draft_v1';
+
+/** Confirmation banners fade out on their own so stale news cannot linger. */
+const STATUS_MESSAGE_TIMEOUT_MS = 5000;
+
+/** Browser chrome tint that follows the in-app theme, not only the OS preference. */
+const THEME_COLOR_LIGHT = '#F8FAFC';
+const THEME_COLOR_DARK = '#020617';
 
 /** Paint-only transitions plus press feedback shared by the whole shell. */
 const SHELL_MOTION =
@@ -79,6 +88,18 @@ function deepClonePack(pack: GamePack): GamePack {
     return JSON.parse(JSON.stringify(pack)) as GamePack;
   } catch {
     return pack;
+  }
+}
+
+/**
+ * Canonical form used to recognise the pack in play inside the saved library,
+ * so an edit always targets the entry it actually came from.
+ */
+function canonicalPackJson(pack: GamePack): string {
+  try {
+    return JSON.stringify(pack);
+  } catch {
+    return '';
   }
 }
 
@@ -147,14 +168,17 @@ export function App() {
   );
 
   const [appSettings, setAppSettings] = useState<AppSettings>(() => loadAppSettings());
-  const [gamePack, setGamePack] = useState<GamePack>(() => loadInitialPack());
-  const [wizardDraftPack, setWizardDraftPack] = useState<GamePack>(() => loadInitialPack());
+  // Parsed once: the pack in play and the wizard draft start from the same draft.
+  const [initialPack] = useState<GamePack>(loadInitialPack);
+  const [gamePack, setGamePack] = useState<GamePack>(initialPack);
+  const [wizardDraftPack, setWizardDraftPack] = useState<GamePack>(initialPack);
   const [wizardMode, setWizardMode] = useState<WizardMode>('create');
   const [savedPacks, setSavedPacks] = useState<SavedPackEntry[]>(() => loadSavedPacks());
   // Tracks the saved entry being edited so repeated saves update it in place
   // instead of piling up duplicates in the library.
   const [activeSavedId, setActiveSavedId] = useState<string | null>(null);
   const [savedStatusMessage, setSavedStatusMessage] = useState<string | null>(null);
+  const savedStatusTimerRef = useRef<number | null>(null);
   const [playLaunchTarget, setPlayLaunchTarget] = useState<LaunchTarget | undefined>(
     undefined
   );
@@ -165,14 +189,54 @@ export function App() {
 
   const soundEnabled = appSettings.soundEnabled;
 
+  /**
+   * `gamePack` and `activeSavedId` always move together: every path that swaps
+   * the pack in play states which saved entry (if any) it came from, so an
+   * edit can never be written over an unrelated saved game.
+   */
+  const setActivePack = useCallback((pack: GamePack, savedId: string | null) => {
+    setGamePack(pack);
+    setActiveSavedId(savedId);
+  }, []);
+
+  const resolveSavedPackId = useCallback(
+    (pack: GamePack): string | null => {
+      const target = canonicalPackJson(pack);
+      for (const entry of savedPacks) {
+        if (entry.pack === pack) return entry.id;
+        if (canonicalPackJson(entry.pack) === target) return entry.id;
+      }
+      return null;
+    },
+    [savedPacks]
+  );
+
   // Dual theme: light is the classroom default, system follows the device.
   useEffect(() => {
     const root = document.documentElement;
     const applyTheme = () => {
-      root.classList.toggle(
-        'dark',
-        resolveEffectiveTheme(appSettings.themeMode) === 'dark'
-      );
+      const effective = resolveEffectiveTheme(appSettings.themeMode);
+      root.classList.toggle('dark', effective === 'dark');
+
+      // Keep the browser/Android chrome in step with the theme chosen in-app.
+      const color = effective === 'dark' ? THEME_COLOR_DARK : THEME_COLOR_LIGHT;
+      const head = document.head;
+      if (!head) return;
+
+      const metas = head.querySelectorAll<HTMLMetaElement>('meta[name="theme-color"]');
+      if (metas.length === 0) {
+        const meta = document.createElement('meta');
+        meta.name = 'theme-color';
+        meta.content = color;
+        head.appendChild(meta);
+        return;
+      }
+
+      metas.forEach((meta) => {
+        // The in-app choice wins over the OS media query, so drop it.
+        meta.removeAttribute('media');
+        meta.setAttribute('content', color);
+      });
     };
 
     applyTheme();
@@ -195,14 +259,46 @@ export function App() {
     else root.removeAttribute('data-reduced-motion');
   }, [appSettings.reducedMotion]);
 
-  // The working draft survives a reload so a lesson edit is never lost.
+  // The wizard draft survives a reload so a lesson edit is never lost: every
+  // keystroke in the wizard lands in storage, not just completed saves.
   useEffect(() => {
     try {
-      localStorage.setItem(DRAFT_STORAGE_KEY, JSON.stringify(gamePack));
+      localStorage.setItem(DRAFT_STORAGE_KEY, JSON.stringify(wizardDraftPack));
     } catch {
       // Quota and private-mode failures leave the studio usable.
     }
-  }, [gamePack]);
+  }, [wizardDraftPack]);
+
+  // One banner at a time, and never for longer than a lesson turn.
+  useEffect(() => {
+    if (!savedStatusMessage) return undefined;
+
+    if (savedStatusTimerRef.current !== null) {
+      window.clearTimeout(savedStatusTimerRef.current);
+    }
+
+    savedStatusTimerRef.current = window.setTimeout(() => {
+      savedStatusTimerRef.current = null;
+      setSavedStatusMessage(null);
+    }, STATUS_MESSAGE_TIMEOUT_MS);
+
+    return () => {
+      if (savedStatusTimerRef.current !== null) {
+        window.clearTimeout(savedStatusTimerRef.current);
+        savedStatusTimerRef.current = null;
+      }
+    };
+  }, [savedStatusMessage]);
+
+  // A confirmation belongs to the hub that produced it.
+  useEffect(() => {
+    if (activePanel === 'saved') return;
+    setSavedStatusMessage(null);
+  }, [activePanel]);
+
+  // Concurrent tabs stay in step instead of overwriting each other's library.
+  useEffect(() => subscribeSavedPacksStorage(setSavedPacks), []);
+  useEffect(() => subscribeAppSettingsStorage(setAppSettings), []);
 
   // Android native dual-screen: mirror the OS-level external display state so
   // Saved Games can offer "Play on the other display".
@@ -229,16 +325,16 @@ export function App() {
   };
 
   const handleCreateNewGame = () => {
+    const starterPack = buildStarterPack(appSettings);
     setWizardMode('create');
-    setActiveSavedId(null);
-    setWizardDraftPack(buildStarterPack(appSettings));
+    setActivePack(starterPack, null);
+    setWizardDraftPack(starterPack);
     setActivePanel('create_wizard');
   };
 
   const handleEditSavedPack = (pack: GamePack, savedEntryId?: string) => {
-    setGamePack(pack);
+    setActivePack(pack, savedEntryId ?? resolveSavedPackId(pack));
     setWizardMode('edit');
-    setActiveSavedId(savedEntryId ?? null);
     setWizardDraftPack(deepClonePack(pack));
     setActivePanel('create_wizard');
   };
@@ -248,11 +344,12 @@ export function App() {
     const result = savePackToLibrary(cleanPack, activeSavedId ?? undefined);
 
     setSavedPacks(result.entries);
-    setGamePack(result.entry.pack);
+    setActivePack(result.entry.pack, result.entry.id);
     setWizardDraftPack(result.entry.pack);
-    setActiveSavedId(result.entry.id);
     setSavedStatusMessage(
-      `Saved "${result.entry.pack.title}" to Saved Games. You can play it now or export as .json anytime.`
+      result.persisted
+        ? `Saved "${result.entry.pack.title}" to Saved Games. You can play it now or export as .json anytime.`
+        : `"${result.entry.pack.title}" is open now, but this browser refused the write, so it will be gone after a reload: ${result.error ?? 'browser storage is unavailable'}`
     );
 
     if (playAfterSave) {
@@ -273,12 +370,21 @@ export function App() {
         return { ok: false, message: result.error ?? 'Could not import that game pack.' };
       }
       setSavedPacks(result.entries);
-      setGamePack(result.entry.pack);
-      setActiveSavedId(result.entry.id);
-      return {
-        ok: true,
-        message: `Imported "${result.entry.pack.title}" into Saved Games.`,
-      };
+      setActivePack(result.entry.pack, result.entry.id);
+
+      const importedCount = result.importedCount ?? 1;
+      const summary =
+        importedCount > 1
+          ? `Imported ${importedCount} games into Saved Games.`
+          : `Imported "${result.entry.pack.title}" into Saved Games.`;
+      const warnings =
+        result.warnings && result.warnings.length > 0 ? ` ${result.warnings.join(' ')}` : '';
+      const storageWarning =
+        result.persisted === false
+          ? ` ${result.error ?? 'This browser refused the write, so the import will be gone after a reload.'}`
+          : '';
+
+      return { ok: true, message: `${summary}${warnings}${storageWarning}` };
     } catch {
       return { ok: false, message: 'Could not read that file.' };
     }
@@ -290,17 +396,30 @@ export function App() {
   };
 
   const handleExportAllSavedPacks = () => {
-    const packs = savedPacks.length > 0 ? savedPacks.map((entry) => entry.pack) : [gamePack];
+    if (savedPacks.length === 0) {
+      setSavedStatusMessage(
+        'There are no saved games to export yet. Create or import a game first, then export the backup.'
+      );
+      return;
+    }
+
     const exportedAt = new Date().toISOString();
     downloadJsonBackup(`wheel-of-fortune-saved-games-${exportedAt.slice(0, 10)}.json`, {
       app: 'wheel-of-fortune',
       exportedAt,
-      savedGames: packs,
+      savedGames: savedPacks.map((entry) => entry.pack),
     });
+    setSavedStatusMessage(
+      `Exported ${savedPacks.length} saved ${savedPacks.length === 1 ? 'game' : 'games'} as a .json backup.`
+    );
   };
 
-  const handlePlayFromSettings = (pack: GamePack, target: LaunchTarget) => {
-    setGamePack(pack);
+  const handlePlayFromSettings = (
+    pack: GamePack,
+    target: LaunchTarget,
+    savedEntryId?: string
+  ) => {
+    setActivePack(pack, savedEntryId ?? resolveSavedPackId(pack));
     setPlayLaunchTarget(target);
     setActivePanel('play');
   };
@@ -402,9 +521,10 @@ export function App() {
           onExportPack={downloadGamePackJson}
           onPlayPack={handlePlayFromSettings}
           onLoadStarterPack={(pack) => {
+            const draftPack = deepClonePack(pack);
             setWizardMode('create');
-            setActiveSavedId(null);
-            setWizardDraftPack(deepClonePack(pack));
+            setActivePack(draftPack, null);
+            setWizardDraftPack(draftPack);
             setActivePanel('create_wizard');
           }}
         />
@@ -416,11 +536,6 @@ export function App() {
           onSaveGame={(packToSave) => handleWizardSave(packToSave, false)}
           onSaveAndPlay={(packToSave) => handleWizardSave(packToSave, true)}
           onCancel={() => setActivePanel('saved')}
-          onPlayPack={(packToPlay) => {
-            setGamePack(packToPlay);
-            setPlayLaunchTarget(undefined);
-            setActivePanel('play');
-          }}
         />
       ) : activePanel === 'settings' ? (
         <SettingsPanel
@@ -447,7 +562,7 @@ export function App() {
       ) : (
         <PlayPanel
           pack={gamePack}
-          onLoadPack={(loadedPack) => setGamePack(loadedPack)}
+          onLoadPack={(loadedPack) => setActivePack(loadedPack, resolveSavedPackId(loadedPack))}
           onGoToCreate={() => handleEditSavedPack(gamePack, activeSavedId ?? undefined)}
           onGoToTutorial={() => setActivePanel('demo')}
           onBackToMenu={() => setActivePanel('saved')}
