@@ -202,7 +202,7 @@ describe('Suite W0-A1: boardLayout phrase sanitising, unique letters and wrappin
     const phrases = [
       'SUNNY RAINBOW',
       'SUNNY RAINBOW ADVENTURE DAY',
-      'SUNNY RAINBOW ADVENTURE FOR EVERY CLASSROOM FRIEND',
+      'SUNNY RAINBOW ADVENTURE FOR OUR CLASSROOM FRIEND',
     ];
 
     for (const phrase of phrases) {
@@ -225,7 +225,7 @@ describe('Suite W0-A1: boardLayout phrase sanitising, unique letters and wrappin
   it('uses the wider 16 and 18 character budgets for longer phrases', async () => {
     const { wrapPhraseForBoard } = await requireBoardLayout();
     const medium = 'SUNNY RAINBOW ADVENTURE DAY';
-    const long = 'SUNNY RAINBOW ADVENTURE FOR EVERY CLASSROOM FRIEND';
+    const long = 'SUNNY RAINBOW ADVENTURE FOR OUR CLASSROOM FRIEND';
 
     expect(maxCharsPerLineFor(medium)).toBe(16);
     expect(maxCharsPerLineFor(long)).toBe(18);
@@ -236,6 +236,15 @@ describe('Suite W0-A1: boardLayout phrase sanitising, unique letters and wrappin
 
     const longLines = wrapPhraseForBoard(long);
     expect(longLines.every((line) => line.length <= 18)).toBe(true);
+  });
+
+  it('keeps all words intact within 3 lines when an ultra-long phrase overflows 3x18', async () => {
+    const { wrapPhraseForBoard } = await requireBoardLayout();
+    const overflow = 'SUNNY RAINBOW ADVENTURE FOR EVERY CLASSROOM FRIEND';
+    const lines = wrapPhraseForBoard(overflow);
+
+    expect(lines.length).toBeLessThanOrEqual(3);
+    expect(lines.join(' ').replace(/\s+/g, ' ')).toBe(overflow);
   });
 
   it('returns the caller fallback lines for an empty phrase', async () => {
