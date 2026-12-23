@@ -1,4 +1,11 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import { VOWELS } from '../data/presets';
 import {
   GamePack,
@@ -24,6 +31,14 @@ import type {
   HostConsoleState,
 } from './HostConsoleStage';
 import { soundEngine } from '../utils/sound';
+import { extractUniqueLetters } from '../utils/boardLayout';
+import {
+  clampVowelCost,
+  computeControlPermissions,
+  resolveSpinWedge,
+} from '../utils/showSessionRules';
+import type { ControlPermissions } from '../utils/showSessionRules';
+import { isEditableEventTarget } from '../phaser/uiKit';
 import {
   buildHostRemoteUrl,
   buildTvScreenUrl,
@@ -191,7 +206,11 @@ export const PlayPanel: React.FC<PlayPanelProps> = ({
   const [liveVowelCost, setLiveVowelCost] = useState<number>(
     !pack.freeVowels && pack.vowelCost <= 0 ? 150 : pack.vowelCost
   );
-  const effectiveVowelCost = liveFreeVowels ? 0 : liveVowelCost > 0 ? liveVowelCost : 150;
+  // Free vowels cost nothing; otherwise the pack price clamped to the range
+  // the settings screen offers (showSessionRules owns the math).
+  const effectiveVowelCost = liveFreeVowels
+    ? 0
+    : clampVowelCost(liveVowelCost > 0 ? liveVowelCost : 150);
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [isHostMenuOpen, setIsHostMenuOpen] = useState(false);
   const [stageViewMode, setStageViewMode] = useState<StageViewMode>('WHEEL_ACTIVE');
@@ -204,13 +223,26 @@ export const PlayPanel: React.FC<PlayPanelProps> = ({
   const [isDraggingJson, setIsDraggingJson] = useState(false);
 
   // Refs mirroring the latest render values so async callbacks (sync bridge
-  // messages, spin timers) never read stale state.
+  // messages, spin timers) never read stale state. They are synced after
+  // commit, never mutated while rendering: a replayed or discarded render must
+  // not publish values React has not committed yet.
   const presenterModeRef = useRef(presenterMode);
   const stageViewModeRef = useRef(stageViewMode);
   const packRef = useRef(pack);
-  presenterModeRef.current = presenterMode;
-  stageViewModeRef.current = stageViewMode;
-  packRef.current = pack;
+  const showStepRef = useRef<ShowStep>(showStep);
+
+  useEffect(() => {
+    presenterModeRef.current = presenterMode;
+    stageViewModeRef.current = stageViewMode;
+    packRef.current = pack;
+  }, [pack, presenterMode, stageViewMode]);
+
+  // `showStep` gates TV_SPIN_RESULT delivery, and a bounce from the TV can
+  // arrive in the same task as the state change that opened the spin, so it
+  // lands in the commit phase instead of the passive one.
+  useLayoutEffect(() => {
+    showStepRef.current = showStep;
+  }, [showStep]);
 
   const isSwinging =
     stageViewMode === 'SWINGING_TO_LETTERS' || stageViewMode === 'SWINGING_TO_WHEEL';
@@ -230,12 +262,21 @@ export const PlayPanel: React.FC<PlayPanelProps> = ({
     soundEngine.setEnabled(effectiveSoundEnabled && localAudioActive);
   }, [effectiveSoundEnabled, localAudioActive]);
 
-  const clearPendingSwing = useCallback(() => {
+  const clearPendingSwingTimer = useCallback(() => {
     if (pendingSwingTimerRef.current !== null) {
       window.clearTimeout(pendingSwingTimerRef.current);
       pendingSwingTimerRef.current = null;
     }
   }, []);
+
+  // Cancelling a swing also releases the letter-resolution lock. The stage
+  // reports its own view-mode transitions mid-swing, and those reports cancel
+  // the queued callback — leaving `isLetterResolving` behind would strand
+  // `isInputLocked` on forever and freeze the whole console.
+  const clearPendingSwing = useCallback(() => {
+    clearPendingSwingTimer();
+    setIsLetterResolving(false);
+  }, [clearPendingSwingTimer]);
 
   const prefersReducedMotion = useCallback(
     () =>
@@ -246,13 +287,15 @@ export const PlayPanel: React.FC<PlayPanelProps> = ({
 
   const schedulePendingSwing = useCallback(
     (callback: () => void, delay: number) => {
-      clearPendingSwing();
+      // Only the timer is dropped here: the caller has already set its own
+      // lock and owns releasing it from the queued callback.
+      clearPendingSwingTimer();
       pendingSwingTimerRef.current = window.setTimeout(() => {
         pendingSwingTimerRef.current = null;
         callback();
       }, delay);
     },
-    [clearPendingSwing]
+    [clearPendingSwingTimer]
   );
 
   const resetStageToWheel = useCallback(() => {
@@ -367,10 +410,12 @@ export const PlayPanel: React.FC<PlayPanelProps> = ({
   const currentPuzzle = pack.puzzles[roundIndex] ?? pack.puzzles[0];
   const activeTeam = teams[activeTeamIndex] ?? teams[0];
 
-  const uniquePuzzleLetters = useMemo(() => {
-    const matches = currentPuzzle?.phrase.toUpperCase().match(/[A-Z]/g) ?? [];
-    return Array.from(new Set(matches));
-  }, [currentPuzzle]);
+  // Board layout owns which letters a phrase needs, so accented classroom
+  // phrases keep their letters instead of folding to ASCII here.
+  const uniquePuzzleLetters = useMemo(
+    () => extractUniqueLetters(currentPuzzle?.phrase ?? ''),
+    [currentPuzzle]
+  );
 
   const unrevealedPuzzleLetters = useMemo(
     () => uniquePuzzleLetters.filter((ch) => !revealedLetters.includes(ch)),
@@ -424,7 +469,22 @@ export const PlayPanel: React.FC<PlayPanelProps> = ({
       clearPendingSwing();
       setActiveWedge(wedge);
 
-      if (wedge.type === 'SKIP_TURN') {
+      // showSessionRules owns the wedge ladder: how many points the active
+      // team keeps, whether the turn passes, and where the show lands next.
+      const resolution = resolveSpinWedge(wedge, activeTeam?.score ?? 0);
+      // Re-runs the same rule against the freshest score, so a deduction is
+      // never applied twice from a stale render value.
+      const applyWedgeScore = () => {
+        setTeams((prev) =>
+          prev.map((team, index) =>
+            index === activeTeamIndex
+              ? { ...team, score: resolveSpinWedge(wedge, team.score).nextScore }
+              : team
+          )
+        );
+      };
+
+      if (resolution.outcomeKind === 'SKIP_TURN') {
         soundEngine.playWrongGuess();
         stageRef.current?.sympathizeMascot();
         stageRef.current?.showCallout(
@@ -441,20 +501,16 @@ export const PlayPanel: React.FC<PlayPanelProps> = ({
           bgHex: '#E2E8F0',
           textHex: '#0F172A',
         });
-        const nextIdx = advanceToNextTeam();
-        setShowStep('READY_TO_SPIN');
+        const nextIdx = resolution.advanceTurn ? advanceToNextTeam() : activeTeamIndex;
+        setShowStep(resolution.nextStep);
         setTeacherPrompt(`Skip Turn! Now it's ${teams[nextIdx]?.name ?? 'next team'}'s turn.`);
         return;
       }
 
-      if (wedge.type === 'OOPS_HALF') {
+      if (resolution.outcomeKind === 'OOPS_HALF') {
         soundEngine.playOopsOrBankrupt();
         stageRef.current?.sympathizeMascot();
-        setTeams((prev) =>
-          prev.map((t, i) =>
-            i === activeTeamIndex ? { ...t, score: Math.floor(t.score / 2) } : t
-          )
-        );
+        applyWedgeScore();
         stageRef.current?.showCallout(
           'OOPS! HALF POINTS!',
           'Keep cheering — next team spins!',
@@ -469,20 +525,18 @@ export const PlayPanel: React.FC<PlayPanelProps> = ({
           bgHex: '#334155',
           textHex: '#FFFFFF',
         });
-        const nextIdx = advanceToNextTeam();
-        setShowStep('READY_TO_SPIN');
+        const nextIdx = resolution.advanceTurn ? advanceToNextTeam() : activeTeamIndex;
+        setShowStep(resolution.nextStep);
         setTeacherPrompt(
           `Oops! ${activeTeam?.name} kept half their points. ${teams[nextIdx]?.name} is up!`
         );
         return;
       }
 
-      if (wedge.type === 'BANKRUPT') {
+      if (resolution.outcomeKind === 'BANKRUPT') {
         soundEngine.playOopsOrBankrupt();
         stageRef.current?.sympathizeMascot();
-        setTeams((prev) =>
-          prev.map((t, i) => (i === activeTeamIndex ? { ...t, score: 0 } : t))
-        );
+        applyWedgeScore();
         stageRef.current?.showCallout(
           'BANKRUPT!',
           'Score resets — next team spins!',
@@ -497,12 +551,13 @@ export const PlayPanel: React.FC<PlayPanelProps> = ({
           bgHex: '#0F172A',
           textHex: '#F8FAFC',
         });
-        const nextIdx = advanceToNextTeam();
-        setShowStep('READY_TO_SPIN');
+        const nextIdx = resolution.advanceTurn ? advanceToNextTeam() : activeTeamIndex;
+        setShowStep(resolution.nextStep);
         setTeacherPrompt(`Bankrupt! ${teams[nextIdx]?.name} is up next.`);
         return;
       }
 
+      // POINTS / FREE_LETTER / DOUBLE_POINTS only open the board for a pick.
       soundEngine.playBonusSparkle();
       if (wedge.type === 'FREE_LETTER') {
         stageRef.current?.celebrateMascot(false);
@@ -557,7 +612,7 @@ export const PlayPanel: React.FC<PlayPanelProps> = ({
         );
       }
 
-      setShowStep('PICK_LETTER');
+      setShowStep(resolution.nextStep);
       setIsLetterResolving(true);
       schedulePendingSwing(
         () => {
@@ -576,6 +631,7 @@ export const PlayPanel: React.FC<PlayPanelProps> = ({
     },
     [
       activeTeam?.name,
+      activeTeam?.score,
       activeTeamIndex,
       advanceToNextTeam,
       clearPendingSwing,
@@ -584,7 +640,6 @@ export const PlayPanel: React.FC<PlayPanelProps> = ({
       teams,
     ]
   );
-  handleSpinCompleteRef.current = handleSpinComplete;
 
   const awardRoundSolved = useCallback(
     (bonusPoints = 500) => {
@@ -1149,7 +1204,11 @@ export const PlayPanel: React.FC<PlayPanelProps> = ({
     if (presenterMode === 'host') {
       // The Host Console has no local ClassroomWheelScene: a connected TV runs
       // the spin physics, or a solo fallback timer picks a wedge offline.
-      if (tvConnected) {
+      // A physically attached Android external display always owns the spin:
+      // running the solo fallback would score a wedge the TV never landed on.
+      const androidExternalDisplay =
+        isAndroidNativeBridgePresent() && isAndroidExternalDisplayConnected();
+      if (tvConnected || androidExternalDisplay) {
         const commandId = createCommandId();
         pendingRemoteSpinIdRef.current = commandId;
         const bridge = syncBridgeRef.current;
@@ -1160,7 +1219,8 @@ export const PlayPanel: React.FC<PlayPanelProps> = ({
           window.clearTimeout(remoteSpinTimeoutRef.current);
         }
         // Safety fallback: if the TV never reports a result, pick a wedge so
-        // the console never deadlocks mid-spin.
+        // the console never deadlocks mid-spin. The pending id is dropped
+        // before scoring, so a late TV_SPIN_RESULT cannot score again.
         remoteSpinTimeoutRef.current = window.setTimeout(() => {
           remoteSpinTimeoutRef.current = null;
           if (pendingRemoteSpinIdRef.current !== commandId) return;
@@ -1219,6 +1279,15 @@ export const PlayPanel: React.FC<PlayPanelProps> = ({
   // authoritative view state sits on the letter board (e.g. after toggling
   // Split-Screen mid-round).
   const handleStageReady = useCallback(() => {
+    // A TV whose Phaser canvas has just mounted announces readiness, so the
+    // native message queue and the Host sync immediately instead of waiting
+    // for the next heartbeat.
+    if (presenterModeRef.current === 'tv') {
+      const bridge = syncBridgeRef.current;
+      if (bridge) {
+        bridge.post({ type: 'TV_HELLO', senderId: bridge.senderId, timestamp: Date.now() });
+      }
+    }
     const mode = stageViewModeRef.current;
     if (mode === 'LETTERS_ACTIVE' || mode === 'SWINGING_TO_LETTERS') {
       stageRef.current?.swingToLetters();
@@ -1430,15 +1499,21 @@ export const PlayPanel: React.FC<PlayPanelProps> = ({
         case 'SYNC_STATE':
           applyRemoteSnapshot(msg.snapshot);
           break;
-        case 'CMD_SPIN':
+        case 'CMD_SPIN': {
+          // B6: a TV whose Phaser stage has not mounted cannot run the spin,
+          // so it must not acknowledge it either. Staying silent keeps the
+          // Host's 12s fallback in charge instead of freezing both screens.
+          const stage = stageRef.current;
+          if (!stage) return;
           pendingRemoteSpinIdRef.current = msg.commandId;
           bridge.post({
             type: 'TV_SPIN_STARTED',
             senderId: bridge.senderId,
             commandId: msg.commandId,
           });
-          stageRef.current?.triggerSpin();
+          stage.triggerSpin();
           break;
+        }
         case 'CMD_EFFECT':
           applyRemoteEffect(msg.effect);
           break;
@@ -1460,21 +1535,40 @@ export const PlayPanel: React.FC<PlayPanelProps> = ({
         setTvConnected(true);
         break;
       case 'TV_SPIN_RESULT':
+        // B4: the TV link stays fresh even for a result that will be dropped.
         lastTvSeenRef.current = Date.now();
         setTvConnected(true);
+        // Only the wedge this Host asked for, while its spin is in flight, may
+        // score. Everything else — a stale commandId, a duplicate envelope or
+        // a result that lands after the 12s fallback already scored — is
+        // ignored so the show can never score twice.
+        if (
+          showStepRef.current !== 'SPINNING' ||
+          !pendingRemoteSpinIdRef.current ||
+          msg.commandId !== pendingRemoteSpinIdRef.current
+        ) {
+          return;
+        }
+        pendingRemoteSpinIdRef.current = null;
         if (remoteSpinTimeoutRef.current !== null) {
           window.clearTimeout(remoteSpinTimeoutRef.current);
           remoteSpinTimeoutRef.current = null;
         }
-        pendingRemoteSpinIdRef.current = null;
         handleSpinCompleteRef.current(msg.wedge);
         break;
       default:
         break;
     }
   };
-  syncMessageHandlerRef.current = handleSyncMessage;
-  broadcastSnapshotRef.current = broadcastSnapshot;
+
+  // Handlers read out of band by the bridge, the spin timers and the stage are
+  // mirrored after commit (never during render) so they always run the live
+  // closure instead of one frozen at an earlier render.
+  useEffect(() => {
+    handleSpinCompleteRef.current = handleSpinComplete;
+    syncMessageHandlerRef.current = handleSyncMessage;
+    broadcastSnapshotRef.current = broadcastSnapshot;
+  });
 
   // Presenter sync bridge lifecycle: BroadcastChannel + WebRTC P2P rooms + native Android hook.
   useEffect(() => {
@@ -1604,20 +1698,15 @@ export const PlayPanel: React.FC<PlayPanelProps> = ({
     teacherPrompt,
   ]);
 
-  // Teacher computer keyboard shortcuts (Space = Spin, A-Z = Letter, Tab = Swing, M/Esc = Menu)
+  // Teacher keyboard shortcuts (Space / Enter = Spin, A-Z = Letter,
+  // Tab = Swing, M/Esc = Menu), never while a control owns the keyboard.
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       // Zero keyboard shortcuts on the projected TV display.
       if (presenterMode === 'tv') return;
-      const target = e.target as HTMLElement | null;
-      if (
-        target &&
-        (target.tagName === 'INPUT' ||
-          target.tagName === 'TEXTAREA' ||
-          target.tagName === 'SELECT')
-      ) {
-        return;
-      }
+      // Typing in a field, or on a button/anchor that already handles its own
+      // activation, must never also spin the wheel or reveal a letter.
+      if (isEditableEventTarget(e.target)) return;
       if (e.ctrlKey || e.metaKey || e.altKey) return;
 
       // M / Esc only drive the single-screen Host Menu modal; in Host and
@@ -1654,7 +1743,7 @@ export const PlayPanel: React.FC<PlayPanelProps> = ({
         return;
       }
 
-      if (e.code === 'Space') {
+      if (e.code === 'Space' || e.key === 'Enter') {
         e.preventDefault();
         if (
           showStep === 'READY_TO_SPIN' &&
@@ -1687,6 +1776,44 @@ export const PlayPanel: React.FC<PlayPanelProps> = ({
     isHostMenuOpen,
     isInputLocked,
     presenterMode,
+    requireSpin,
+    showStep,
+    stageViewMode,
+  ]);
+
+  // Which host controls are live. showSessionRules owns the step rules; this
+  // panel only adds its own view-mode and in-flight-animation gates, so the
+  // stage, the desktop console and the phone remote share one decision.
+  const controlPermissions: ControlPermissions = useMemo(() => {
+    const rules = computeControlPermissions({
+      showStep,
+      activeWedge,
+      currentScore: activeTeam?.score ?? 0,
+      freeVowels: liveFreeVowels,
+      vowelCost: effectiveVowelCost,
+    });
+    const vowelAffordable =
+      liveFreeVowels ||
+      activeWedge?.type === 'FREE_LETTER' ||
+      (activeTeam?.score ?? 0) >= effectiveVowelCost;
+
+    return {
+      canSpin: rules.canSpin && stageViewMode === 'WHEEL_ACTIVE' && !isLetterResolving,
+      canPickConsonant:
+        !isInputLocked && showStep !== 'ROUND_SOLVED' && (rules.canPickConsonant || !requireSpin),
+      // A vowel can be bought before spinning, so the ready step stays open
+      // whenever the active team can pay for it.
+      canPickVowel: !isInputLocked && (rules.canPickVowel || (rules.canSpin && vowelAffordable)),
+      canToggleStageView:
+        rules.canToggleStageView && !isInputLocked && showStep !== 'ROUND_SOLVED',
+    };
+  }, [
+    activeTeam?.score,
+    activeWedge,
+    effectiveVowelCost,
+    isInputLocked,
+    isLetterResolving,
+    liveFreeVowels,
     requireSpin,
     showStep,
     stageViewMode,
@@ -1730,10 +1857,7 @@ export const PlayPanel: React.FC<PlayPanelProps> = ({
       wedges: pack.wedges,
       teams,
       activeTeamIndex,
-      canSpin:
-        showStep === 'READY_TO_SPIN' &&
-        stageViewMode === 'WHEEL_ACTIVE' &&
-        !isLetterResolving,
+      ...controlPermissions,
       roundSolved: showStep === 'ROUND_SOLVED',
       roundRevealOnly,
       solvedByTeamName,
@@ -1741,30 +1865,17 @@ export const PlayPanel: React.FC<PlayPanelProps> = ({
       freeVowels: liveFreeVowels,
       vowelCost: effectiveVowelCost,
       requireSpin,
-      canPickConsonant:
-        !isInputLocked &&
-        showStep !== 'ROUND_SOLVED' &&
-        (showStep === 'PICK_LETTER' || !requireSpin),
-      canPickVowel:
-        !isInputLocked &&
-        showStep !== 'ROUND_SOLVED' &&
-        (liveFreeVowels ||
-          activeWedge?.type === 'FREE_LETTER' ||
-          (activeTeam?.score ?? 0) >= effectiveVowelCost),
-      canToggleStageView: !isInputLocked && showStep !== 'ROUND_SOLVED',
       hostMenu: hostMenuState,
     };
   }, [
-    activeTeam?.score,
     activeTeamIndex,
-    activeWedge?.type,
+    controlPermissions,
     currentPuzzle,
     effectiveVowelCost,
     isDraggingJson,
     isFullscreen,
     isHostMenuOpen,
     isInputLocked,
-    isLetterResolving,
     liveFreeVowels,
     liveTheme,
     loadNotice,
@@ -1829,21 +1940,7 @@ export const PlayPanel: React.FC<PlayPanelProps> = ({
       roundRevealOnly,
       isSpinning: showStep === 'SPINNING',
       isInputLocked,
-      canSpin:
-        showStep === 'READY_TO_SPIN' &&
-        stageViewMode === 'WHEEL_ACTIVE' &&
-        !isLetterResolving,
-      canPickConsonant:
-        !isInputLocked &&
-        showStep !== 'ROUND_SOLVED' &&
-        (showStep === 'PICK_LETTER' || !requireSpin),
-      canPickVowel:
-        !isInputLocked &&
-        showStep !== 'ROUND_SOLVED' &&
-        (liveFreeVowels ||
-          activeWedge?.type === 'FREE_LETTER' ||
-          (activeTeam?.score ?? 0) >= effectiveVowelCost),
-      canToggleStageView: !isInputLocked && showStep !== 'ROUND_SOLVED',
+      ...controlPermissions,
       freeVowels: liveFreeVowels,
       vowelCost: effectiveVowelCost,
       remainingHintCount: unrevealedPuzzleLetters.length,
@@ -1858,14 +1955,13 @@ export const PlayPanel: React.FC<PlayPanelProps> = ({
       loadNotice,
     }),
     [
-      activeTeam?.score,
       activeTeamIndex,
       activeWedge,
+      controlPermissions,
       currentPuzzle,
       effectiveVowelCost,
       isDraggingJson,
       isInputLocked,
-      isLetterResolving,
       liveFreeVowels,
       liveTheme,
       loadNotice,
@@ -2064,7 +2160,7 @@ export const PlayPanel: React.FC<PlayPanelProps> = ({
       <div
         ref={fullscreenContainerRef}
         {...dragDropHandlers}
-        className="relative w-screen h-screen flex overflow-hidden bg-slate-950 text-slate-100 select-none"
+        className="relative w-screen h-[100dvh] flex overflow-hidden bg-slate-950 text-slate-100 select-none"
       >
         {hiddenJsonInput}
         {hiddenTvLink}
@@ -2101,7 +2197,7 @@ export const PlayPanel: React.FC<PlayPanelProps> = ({
     <div
       ref={fullscreenContainerRef}
       {...dragDropHandlers}
-      className="relative w-screen h-screen overflow-hidden bg-slate-950 text-slate-100 select-none"
+      className="relative w-screen h-[100dvh] overflow-hidden bg-slate-950 text-slate-100 select-none"
     >
       {hiddenJsonInput}
       {hiddenTvLink}
