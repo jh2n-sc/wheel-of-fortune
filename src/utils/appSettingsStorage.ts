@@ -1,4 +1,5 @@
 import type { AgePreset, StageThemeId } from '../types/gamePack';
+import { VOWEL_COST_MAX, VOWEL_COST_MIN, clampVowelCost } from './showSessionRules';
 
 export const APP_SETTINGS_STORAGE_KEY = 'classroom_wof_app_settings_v1';
 
@@ -30,9 +31,6 @@ const VALID_THEME_MODES = new Set<AppThemeMode>(['light', 'dark', 'system']);
 const VALID_AGE_LEVELS = new Set<AgePreset>(['preschool', 'early-elementary', 'elementary']);
 const VALID_STAGE_THEMES = new Set<StageThemeId>(['carnival', 'jungle', 'ocean', 'space']);
 
-const VOWEL_COST_MIN = 50;
-const VOWEL_COST_MAX = 500;
-
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
@@ -42,8 +40,7 @@ function readBoolean(value: unknown, fallback: boolean): boolean {
 }
 
 function readVowelCost(value: unknown, fallback: number): number {
-  if (typeof value !== 'number' || !Number.isFinite(value)) return fallback;
-  return Math.min(VOWEL_COST_MAX, Math.max(VOWEL_COST_MIN, Math.round(value)));
+  return clampVowelCost(value, Math.min(VOWEL_COST_MAX, Math.max(VOWEL_COST_MIN, fallback)));
 }
 
 /**
@@ -74,12 +71,15 @@ function sanitizeSettings(candidate: unknown, fallback: AppSettings): AppSetting
   };
 }
 
-function persistSettings(settings: AppSettings) {
+/** Persists the settings, reporting whether the write actually reached storage. */
+function persistSettings(settings: AppSettings): boolean {
   try {
-    if (typeof localStorage === 'undefined') return;
+    if (typeof localStorage === 'undefined') return false;
     localStorage.setItem(APP_SETTINGS_STORAGE_KEY, JSON.stringify(settings));
+    return true;
   } catch {
     // Private mode, disabled storage and quota errors leave the session usable.
+    return false;
   }
 }
 
@@ -120,4 +120,19 @@ export function resolveEffectiveTheme(mode: AppThemeMode): 'light' | 'dark' {
 
   const prefersDark = window.matchMedia?.('(prefers-color-scheme: dark)')?.matches;
   return prefersDark ? 'dark' : 'light';
+}
+
+/** Notifies listeners whenever another tab rewrites the app-settings storage key. */
+export function subscribeAppSettingsStorage(listener: (settings: AppSettings) => void): () => void {
+  if (typeof window === 'undefined' || typeof window.addEventListener !== 'function') {
+    return () => {};
+  }
+
+  const handleStorage = (event: StorageEvent) => {
+    if (event.key !== APP_SETTINGS_STORAGE_KEY) return;
+    listener(loadAppSettings());
+  };
+
+  window.addEventListener('storage', handleStorage);
+  return () => window.removeEventListener('storage', handleStorage);
 }
