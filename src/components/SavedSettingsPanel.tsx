@@ -15,18 +15,9 @@ import {
 } from 'lucide-react';
 import { MASCOT_OWL_URL, SAMPLE_PACKS, STAGE_THEMES } from '../data/presets';
 import type { GamePack } from '../types/gamePack';
+import type { SavedPackEntry } from '../utils/savedPacksStorage';
 
 export type LaunchTarget = 'here' | 'external';
-
-/**
- * Structurally matches `SavedPackEntry` from `../utils/savedPacksStorage` so
- * this screen compiles and renders independently of the storage layer.
- */
-export interface SavedPackEntry {
-  id: string;
-  savedAt: number;
-  pack: GamePack;
-}
 
 export interface SavedSettingsPanelProps {
   savedPacks: SavedPackEntry[];
@@ -41,7 +32,6 @@ export interface SavedSettingsPanelProps {
   onExportPack: (pack: GamePack) => void;
   onPlayPack: (pack: GamePack, target: LaunchTarget) => void;
   onLoadStarterPack?: (pack: GamePack) => void;
-  onSaveCurrentPack?: () => void;
   onBackToMenu?: () => void;
 }
 
@@ -518,6 +508,3 @@ export const SavedSettingsPanel: React.FC<SavedSettingsPanelProps> = ({
     </main>
   );
 };
-
-/** v2.0 name for the unified Light-first hub. */
-export const SavedGamesPanel = SavedSettingsPanel;

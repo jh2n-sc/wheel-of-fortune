@@ -8,12 +8,6 @@ import {
   saveAppSettings,
 } from '../src/utils/appSettingsStorage';
 
-/**
- * Contract-first tests for src/utils/appSettingsStorage.ts (Wave 1).
- * The module does not exist yet, so this suite is expected to fail (Red)
- * until the production module is implemented to satisfy these contracts.
- */
-
 function stubPrefersColorScheme(dark: boolean) {
   Object.defineProperty(window, 'matchMedia', {
     writable: true,

@@ -103,7 +103,7 @@ export function loadAppSettings(): AppSettings {
 
 export function saveAppSettings(patch: Partial<AppSettings>): AppSettings {
   const current = loadAppSettings();
-  const merged = sanitizeSettings({ ...current, ...(isRecord(patch) ? patch : {}) }, current);
+  const merged = sanitizeSettings({ ...current, ...patch }, current);
   persistSettings(merged);
   return merged;
 }
@@ -118,10 +118,6 @@ export function resolveEffectiveTheme(mode: AppThemeMode): 'light' | 'dark' {
   if (mode === 'dark') return 'dark';
   if (mode === 'light') return 'light';
 
-  try {
-    const prefersDark = window?.matchMedia?.('(prefers-color-scheme: dark)')?.matches;
-    return prefersDark ? 'dark' : 'light';
-  } catch {
-    return 'light';
-  }
+  const prefersDark = window.matchMedia?.('(prefers-color-scheme: dark)')?.matches;
+  return prefersDark ? 'dark' : 'light';
 }
