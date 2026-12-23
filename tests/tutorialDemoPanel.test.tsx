@@ -1,7 +1,6 @@
 import React from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen } from '@testing-library/react';
-import type { GamePack } from '../src/types/gamePack';
 
 // Mock heavy Phaser stages and WebAudio so the demo panel runs cleanly in jsdom
 vi.mock('../src/components/PhaserStage', () => ({
@@ -63,25 +62,7 @@ vi.mock('../src/utils/sound', () => ({
   },
 }));
 
-import { TutorialDemoPanel as TutorialDemoPanelImpl } from '../src/components/TutorialDemoPanel';
-
-/**
- * v2.0 TutorialDemoPanel props contract (HANDOFF.md §5, Wave 0-C spec).
- * Wave 1/2 rewrites the component to this exact interface; the cast below
- * keeps these contract-first tests runnable against the current (v1) panel.
- */
-interface TutorialDemoPanelProps {
-  onExitDemo: () => void;
-  onGoToPlay?: () => void;
-  onGoToCreate?: () => void;
-  onPlayDemoOnExternal?: (demoPack: GamePack) => void;
-  soundEnabled: boolean;
-  demoFullscreenByDefault?: boolean;
-  externalDisplayConnected?: boolean;
-  onFullscreenStateChange?: (isFullscreenOverlay: boolean) => void;
-}
-
-const TutorialDemoPanel = TutorialDemoPanelImpl as unknown as React.FC<TutorialDemoPanelProps>;
+import { TutorialDemoPanel } from '../src/components/TutorialDemoPanel';
 
 // jsdom implements neither requestFullscreen nor exitFullscreen; capture the
 // (undefined) originals so tests can stub the Fullscreen API without leaking.

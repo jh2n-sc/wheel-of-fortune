@@ -3,11 +3,9 @@ import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 
 /**
- * Static contract tests for UI/motion standards (Wave 0-A).
+ * Static contract tests for UI/motion standards.
  * These read source files directly and enforce architectural constraints
  * that cannot be verified through runtime component tests alone.
- *
- * Many of these will FAIL until Wave 1 production changes land (Red phase).
  */
 
 const ROOT_DIR = path.resolve(__dirname, '..');

@@ -7,12 +7,6 @@ import { SettingsPanel } from '../src/components/SettingsPanel';
 import { DEFAULT_APP_SETTINGS } from '../src/utils/appSettingsStorage';
 import type { AppSettings } from '../src/utils/appSettingsStorage';
 
-/**
- * Contract-first tests for src/components/SettingsPanel.tsx (Wave 1).
- * The component does not exist yet, so this suite is expected to fail (Red)
- * until the production component is implemented to satisfy these contracts.
- */
-
 const ROOT_DIR = path.resolve(__dirname, '..');
 const PACKAGE_VERSION = (
   JSON.parse(fs.readFileSync(path.join(ROOT_DIR, 'package.json'), 'utf8')) as {

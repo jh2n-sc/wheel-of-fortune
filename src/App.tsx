@@ -56,7 +56,7 @@ const SHELL_FOCUS =
   'focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-amber-600 dark:focus-visible:outline-amber-300';
 const SHELL_INTERACTIVE = `cursor-pointer ${SHELL_MOTION} ${SHELL_PRESS} ${SHELL_FOCUS}`;
 
-/** better-ui image treatment: a hairline outline instead of a tinted ring. */
+/** Hairline image outline instead of a tinted ring. */
 const IMAGE_OUTLINE =
   'outline outline-1 -outline-offset-1 outline-black/10 dark:outline-white/10';
 

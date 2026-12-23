@@ -68,13 +68,7 @@ vi.mock('../src/utils/sound', () => ({
 }));
 
 import { App } from '../src/App';
-
-/**
- * v2.0 app-settings storage key (HANDOFF.md §1.2). The storage module
- * (`src/utils/appSettingsStorage.ts`) lands in Wave 1, so the contract key is
- * asserted literally here to keep these tests runnable before it exists.
- */
-const APP_SETTINGS_STORAGE_KEY = 'classroom_wof_app_settings_v1';
+import { APP_SETTINGS_STORAGE_KEY } from '../src/utils/appSettingsStorage';
 
 type TestAndroidWindow = Window & {
   __ANDROID_PRESENTER_BRIDGE__?: {

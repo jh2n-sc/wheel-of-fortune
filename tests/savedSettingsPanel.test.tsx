@@ -1,40 +1,10 @@
-import React from 'react';
 import { describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { SAMPLE_PACKS } from '../src/data/presets';
 import { SavedSettingsPanel } from '../src/components/SavedSettingsPanel';
+import type { SavedSettingsPanelProps } from '../src/components/SavedSettingsPanel';
 import type { SavedPackEntry } from '../src/utils/savedPacksStorage';
 import type { GamePack } from '../src/types/gamePack';
-
-/**
- * Wave 0-B2 — contract-first tests for the v2.0 Light-Mode `Saved Games` hub.
- *
- * These tests define the `SavedSettingsPanel` v2 contract before the production
- * component is rewritten. They are expected to fail (red) against the v1 source
- * until `src/components/SavedSettingsPanel.tsx` implements this contract.
- */
-
-type LaunchTarget = 'here' | 'external';
-
-/** Mirror of the v2.0 `SavedSettingsPanelProps` contract. */
-interface SavedSettingsPanelV2Props {
-  savedPacks: SavedPackEntry[];
-  currentPack: GamePack;
-  selectedPackId?: string | null;
-  externalDisplayConnected: boolean;
-  statusMessage?: string | null;
-  onCreateNewGame: () => void;
-  onImportJsonFile: (file: File) => Promise<{ ok: boolean; message: string }>;
-  onDeletePack: (id: string) => void;
-  onEditPack: (pack: GamePack, savedEntryId?: string) => void;
-  onExportPack: (pack: GamePack) => void;
-  onPlayPack: (pack: GamePack, target: LaunchTarget) => void;
-  onLoadStarterPack?: (pack: GamePack) => void;
-}
-
-// Cast while the v1 source is still present; remove once the component implements v2.
-const SavedSettingsPanelV2 =
-  SavedSettingsPanel as unknown as React.ComponentType<SavedSettingsPanelV2Props>;
 
 const escapeRegExp = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
@@ -53,9 +23,9 @@ function makeEntries(): SavedPackEntry[] {
   ];
 }
 
-function renderPanel(overrides: Partial<SavedSettingsPanelV2Props> = {}) {
+function renderPanel(overrides: Partial<SavedSettingsPanelProps> = {}) {
   const entries = overrides.savedPacks ?? makeEntries();
-  const props: SavedSettingsPanelV2Props = {
+  const props: SavedSettingsPanelProps = {
     savedPacks: entries,
     currentPack:
       entries.length > 0
@@ -70,7 +40,7 @@ function renderPanel(overrides: Partial<SavedSettingsPanelV2Props> = {}) {
     onPlayPack: vi.fn(),
     ...overrides,
   };
-  const view = render(<SavedSettingsPanelV2 {...props} />);
+  const view = render(<SavedSettingsPanel {...props} />);
   return { ...view, props, entries };
 }
 
