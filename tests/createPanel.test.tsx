@@ -3,35 +3,81 @@ import path from 'node:path';
 import React, { useState } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen } from '@testing-library/react';
-import { CreatePanel as CreatePanelSource } from '../src/components/CreatePanel';
+import { CreatePanel } from '../src/components/CreatePanel';
+import type { CreatePanelProps } from '../src/components/CreatePanel';
 import {
   CLASSIC_ELEMENTARY_WEDGES,
   PRESCHOOL_FRIENDLY_WEDGES,
   SAMPLE_PACKS,
   STAGE_THEMES,
 } from '../src/data/presets';
+import { parseGamePackJson } from '../src/types/gamePack';
 import type { GamePack } from '../src/types/gamePack';
 
 const ROOT_DIR = path.resolve(__dirname, '..');
 const CREATE_PANEL_PATH = path.join(ROOT_DIR, 'src/components/CreatePanel.tsx');
 const INDEX_CSS_PATH = path.join(ROOT_DIR, 'src/index.css');
 
-interface CreatePanelProps {
-  pack: GamePack;
-  mode?: 'create' | 'edit';
-  onChangePack: (next: GamePack) => void;
-  onSaveGame: (pack: GamePack) => void;
-  onSaveAndPlay?: (pack: GamePack) => void;
-  onCancel: () => void;
-}
-
-// v1 CreatePanel still ships the old prop surface; cast keeps the v2.0 contract type-safe.
-const CreatePanel = CreatePanelSource as unknown as React.FC<CreatePanelProps>;
-
 type PackHandler = (pack: GamePack) => void;
 
 function clonePack(pack: GamePack = SAMPLE_PACKS[0].pack): GamePack {
   return JSON.parse(JSON.stringify(pack)) as GamePack;
+}
+
+const STARTER_WEDGE_COLORS = ['#EF4444', '#F59E0B', '#10B981', '#3B82F6', '#8B5CF6', '#CBD5E1'];
+
+/** Mirrors App.tsx buildStarterPack: puzzle-1, team-1/team-2 and wedge-1..wedge-N IDs. */
+function starterLikePack(roundPhrases: string[] = ['HELLO CLASS']): GamePack {
+  return {
+    schemaVersion: 1,
+    title: 'New Classroom Show',
+    theme: 'carnival',
+    ageLevel: 'early-elementary',
+    freeVowels: false,
+    vowelCost: 150,
+    autoRevealFirstLetter: false,
+    showClueByDefault: true,
+    teams: [
+      { id: 'team-1', name: 'Red Stars', color: '#EF4444' },
+      { id: 'team-2', name: 'Blue Rockets', color: '#3B82F6' },
+    ],
+    wedges: STARTER_WEDGE_COLORS.map((color, index) => ({
+      id: `wedge-${index + 1}`,
+      label: `${(index + 1) * 100}`,
+      type: 'POINTS' as const,
+      value: (index + 1) * 100,
+      color,
+      textColor: '#FFFFFF',
+    })),
+    puzzles: roundPhrases.map((phrase, index) => ({
+      id: `puzzle-${index + 1}`,
+      category: `Round ${index + 1} Category`,
+      phrase,
+      clue: `Clue for round ${index + 1}`,
+    })),
+  };
+}
+
+function roundFields(index: number) {
+  return {
+    category: screen.getAllByLabelText('Category')[index] as HTMLInputElement,
+    phrase: screen.getAllByLabelText('Hidden Word / Phrase')[index] as HTMLInputElement,
+    clue: screen.getAllByLabelText('Kid-Friendly Clue')[index] as HTMLInputElement,
+  };
+}
+
+function uniqueIds(items: { id: string }[]) {
+  return new Set(items.map((item) => item.id)).size === items.length;
+}
+
+/**
+ * Re-evaluates CreatePanel so the test starts from the first tap of a fresh session,
+ * which is where a pack-independent ID counter collides with `puzzle-1` / `team-1` / `wedge-1`.
+ */
+async function loadFreshCreatePanel(): Promise<React.FC<CreatePanelProps>> {
+  vi.resetModules();
+  const module = await import('../src/components/CreatePanel');
+  return module.CreatePanel;
 }
 
 function escapeRegex(value: string) {
@@ -40,7 +86,8 @@ function escapeRegex(value: string) {
 
 function renderWizard(
   initialPack: GamePack = SAMPLE_PACKS[0].pack,
-  mode: 'create' | 'edit' = 'create'
+  mode: 'create' | 'edit' = 'create',
+  Panel: React.FC<CreatePanelProps> = CreatePanel
 ) {
   const onSaveGame = vi.fn<PackHandler>();
   const onSaveAndPlay = vi.fn<PackHandler>();
@@ -50,7 +97,7 @@ function renderWizard(
   const Harness: React.FC = () => {
     const [pack, setPack] = useState<GamePack>(latest.pack);
     return (
-      <CreatePanel
+      <Panel
         pack={pack}
         mode={mode}
         onChangePack={(next) => {
@@ -521,6 +568,255 @@ describe('Wave 0-B1: CreatePanel v2.0 Light-Mode 4-Step Create Game Wizard Contr
       expect(onCancel).toHaveBeenCalledTimes(1);
       expect(onSaveGame).not.toHaveBeenCalled();
       expect(onSaveAndPlay).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('8. Unique round/entity IDs and the Step 3 bottom add-round affordance', () => {
+    it('8.1: editing a round added from the bottom button never mirrors round 1, and deleting it keeps round 1', async () => {
+      const Panel = await loadFreshCreatePanel();
+      const { container, getPack } = renderWizard(starterLikePack(), 'create', Panel);
+
+      clickNext();
+      clickNext();
+      expectStep(container, 3);
+
+      fireEvent.change(roundFields(0).category, { target: { value: 'Warm-Up Animals' } });
+      fireEvent.change(roundFields(0).phrase, { target: { value: 'first round' } });
+      fireEvent.change(roundFields(0).clue, { target: { value: 'Clue for the warm-up.' } });
+
+      const roundOneId = getPack().puzzles[0].id;
+      expect(roundOneId).toBe('puzzle-1');
+
+      fireEvent.click(screen.getByRole('button', { name: /add another round/i }));
+      expect(getPack().puzzles).toHaveLength(2);
+
+      const roundTwoId = getPack().puzzles[1].id;
+      expect(roundTwoId).not.toBe(roundOneId);
+      expect(uniqueIds(getPack().puzzles)).toBe(true);
+
+      fireEvent.change(roundFields(1).category, { target: { value: 'Round Two Animals' } });
+      fireEvent.change(roundFields(1).phrase, { target: { value: 'second round' } });
+      fireEvent.change(roundFields(1).clue, { target: { value: 'Clue for round two.' } });
+
+      expect(getPack().puzzles[0]).toMatchObject({
+        id: roundOneId,
+        category: 'Warm-Up Animals',
+        phrase: 'FIRST ROUND',
+        clue: 'Clue for the warm-up.',
+      });
+      expect(getPack().puzzles[1]).toMatchObject({
+        id: roundTwoId,
+        category: 'Round Two Animals',
+        phrase: 'SECOND ROUND',
+        clue: 'Clue for round two.',
+      });
+
+      expect(roundFields(0).category.value).toBe('Warm-Up Animals');
+      expect(roundFields(0).phrase.value).toBe('FIRST ROUND');
+      expect(roundFields(0).clue.value).toBe('Clue for the warm-up.');
+      expect(screen.getAllByDisplayValue('FIRST ROUND')).toHaveLength(1);
+      expect(screen.getAllByDisplayValue('SECOND ROUND')).toHaveLength(1);
+
+      fireEvent.click(screen.getByRole('button', { name: /delete round 2/i }));
+
+      expect(getPack().puzzles).toHaveLength(1);
+      expect(getPack().puzzles[0]).toMatchObject({
+        id: roundOneId,
+        category: 'Warm-Up Animals',
+        phrase: 'FIRST ROUND',
+        clue: 'Clue for the warm-up.',
+      });
+      expect(screen.queryByDisplayValue('SECOND ROUND')).toBeNull();
+      expect(screen.getByLabelText('Hidden Word / Phrase')).toHaveValue('FIRST ROUND');
+    });
+
+    it('8.2: the bottom "Add Another Round" button sits after the last round card and appends a trailing round', () => {
+      const { container, getPack } = renderWizard(
+        starterLikePack(['ONE TREE', 'TWO CATS', 'THREE BUGS'])
+      );
+
+      clickNext();
+      clickNext();
+      expectStep(container, 3);
+
+      const headerAddButton = screen.getByRole('button', { name: /add (puzzle )?round/i });
+      const bottomAddButton = screen.getByRole('button', { name: /add another round/i });
+      expect(headerAddButton).not.toBe(bottomAddButton);
+
+      const roundCards = screen.getAllByTestId('mini-board');
+      expect(roundCards).toHaveLength(3);
+      const lastRoundCard = roundCards[roundCards.length - 1];
+      expect(
+        lastRoundCard.compareDocumentPosition(bottomAddButton) & Node.DOCUMENT_POSITION_FOLLOWING,
+        'The bottom add-round button must render after the last round card'
+      ).toBeTruthy();
+
+      expect(bottomAddButton.className).toContain('w-full');
+      expect(bottomAddButton.className).toContain('min-h-[44px]');
+      expect(bottomAddButton.className).toContain('touch-manipulation');
+      expect(bottomAddButton.className).toContain('select-none');
+      expect(bottomAddButton.className).toMatch(/active:scale-/);
+
+      fireEvent.click(bottomAddButton);
+
+      expect(getPack().puzzles).toHaveLength(4);
+      expect(getPack().puzzles[0].phrase).toBe('ONE TREE');
+      expect(uniqueIds(getPack().puzzles)).toBe(true);
+    });
+
+    it('8.3: a team added on top of team-1/team-2 gets a unique ID and never mirrors Team 1 or Team 2', async () => {
+      const Panel = await loadFreshCreatePanel();
+      const { container, getPack } = renderWizard(starterLikePack(), 'create', Panel);
+
+      clickNext();
+      expectStep(container, 2);
+
+      const [teamOne, teamTwo] = getPack().teams;
+      fireEvent.click(screen.getByRole('button', { name: /add team/i }));
+
+      expect(getPack().teams).toHaveLength(3);
+      expect(uniqueIds(getPack().teams)).toBe(true);
+      expect(getPack().teams[2].id).not.toBe(teamOne.id);
+      expect(getPack().teams[2].id).not.toBe(teamTwo.id);
+
+      fireEvent.change(screen.getByLabelText('Team 3 name'), {
+        target: { value: 'Purple Pandas' },
+      });
+
+      expect(getPack().teams[0]).toMatchObject(teamOne);
+      expect(getPack().teams[1]).toMatchObject(teamTwo);
+      expect(getPack().teams[2].name).toBe('Purple Pandas');
+      expect(screen.getByLabelText('Team 1 name')).toHaveValue(teamOne.name);
+      expect(screen.getByLabelText('Team 2 name')).toHaveValue(teamTwo.name);
+      expect(screen.getAllByDisplayValue('Purple Pandas')).toHaveLength(1);
+    });
+
+    it('8.4: a slice added on top of wedge-1..wedge-6 gets a unique ID and never mirrors Slice 1', async () => {
+      const Panel = await loadFreshCreatePanel();
+      const { container, getPack } = renderWizard(starterLikePack(), 'create', Panel);
+
+      clickNext();
+      clickNext();
+      clickNext();
+      expectStep(container, 4);
+
+      const firstSlice = getPack().wedges[0];
+      fireEvent.click(screen.getByRole('button', { name: /add slice/i }));
+
+      expect(getPack().wedges).toHaveLength(7);
+      expect(uniqueIds(getPack().wedges)).toBe(true);
+      expect(getPack().wedges[6].id).not.toBe(firstSlice.id);
+
+      fireEvent.change(screen.getByLabelText('Label for wheel slice 7'), {
+        target: { value: '777' },
+      });
+
+      expect(getPack().wedges[0]).toMatchObject(firstSlice);
+      expect(getPack().wedges[6].label).toBe('777');
+      expect(screen.getByLabelText('Label for wheel slice 1')).toHaveValue(firstSlice.label);
+      expect(screen.getAllByDisplayValue('777')).toHaveLength(1);
+    });
+
+    it('8.5: parseGamePackJson deduplicates duplicate puzzle, team, and wedge IDs on import', () => {
+      const rawPack = JSON.stringify({
+        title: 'Duplicate ID Pack',
+        puzzles: [
+          { id: 'puzzle-1', category: 'One', phrase: 'RED APPLE', clue: 'first' },
+          { id: 'puzzle-1', category: 'Two', phrase: 'BLUE SKY', clue: 'second' },
+          { id: '   ', category: 'Three', phrase: 'GREEN FROG', clue: 'third' },
+        ],
+        teams: [
+          { id: 'team-1', name: 'Red', color: '#EF4444' },
+          { id: 'team-1', name: 'Blue', color: '#3B82F6' },
+          { name: 'Green', color: '#10B981' },
+        ],
+        wedges: ['wedge-1', 'wedge-1', 'wedge-3', '', 'wedge-3', 'wedge-6'].map((id, index) => ({
+          id,
+          label: `${(index + 1) * 100}`,
+          type: 'POINTS',
+          value: (index + 1) * 100,
+          color: '#3B82F6',
+          textColor: '#FFFFFF',
+        })),
+      });
+
+      const { pack, error } = parseGamePackJson(rawPack);
+
+      expect(error).toBeUndefined();
+      expect(pack).toBeTruthy();
+      expect(pack!.puzzles.map((puzzle) => puzzle.category)).toEqual(['One', 'Two', 'Three']);
+      expect(pack!.puzzles.map((puzzle) => puzzle.id)).toEqual([
+        'puzzle-1',
+        'puzzle-2',
+        'puzzle-3',
+      ]);
+      expect(pack!.teams.map((team) => team.name)).toEqual(['Red', 'Blue', 'Green']);
+      expect(pack!.teams.map((team) => team.id)).toEqual(['team-1', 'team-2', 'team-3']);
+      expect(pack!.wedges.map((wedge) => wedge.id)).toEqual([
+        'wedge-1',
+        'wedge-2',
+        'wedge-3',
+        'wedge-4',
+        'wedge-5',
+        'wedge-6',
+      ]);
+      expect(uniqueIds(pack!.puzzles)).toBe(true);
+      expect(uniqueIds(pack!.teams)).toBe(true);
+      expect(uniqueIds(pack!.wedges)).toBe(true);
+    });
+
+    it('8.5b: parseGamePackJson keeps already-unique imported IDs untouched', () => {
+      const original = starterLikePack(['HELLO CLASS', 'RED APPLE']);
+      const { pack, error } = parseGamePackJson(JSON.stringify(original));
+
+      expect(error).toBeUndefined();
+      expect(pack!.puzzles.map((puzzle) => puzzle.id)).toEqual(
+        original.puzzles.map((puzzle) => puzzle.id)
+      );
+      expect(pack!.teams.map((team) => team.id)).toEqual(original.teams.map((team) => team.id));
+      expect(pack!.wedges.map((wedge) => wedge.id)).toEqual(
+        original.wedges.map((wedge) => wedge.id)
+      );
+    });
+
+    it('8.6: every Spin Preview tap rotates the wheel, including the tap that used to snap it back', async () => {
+      const Panel = await loadFreshCreatePanel();
+      const { container } = renderWizard(starterLikePack(), 'create', Panel);
+
+      clickNext();
+      clickNext();
+      clickNext();
+      expectStep(container, 4);
+
+      const spinButton = screen.getByRole('button', { name: /spin preview/i });
+      const rotationToken = /rotate-(?:\[[\d.]+deg\]|\d+)/;
+      const readSpinner = () => {
+        const spinner = container.querySelector<HTMLElement>('[data-testid="wheel-spinner"]');
+        expect(spinner, 'Step 4 must render the spin-preview wheel wrapper').toBeTruthy();
+        return spinner!;
+      };
+      const rotationOf = (spinner: HTMLElement) => spinner.className.match(rotationToken)?.[0] ?? '';
+
+      expect(rotationOf(readSpinner())).toBe('rotate-0');
+
+      const rotations = new Set<string>();
+      let previous = rotationOf(readSpinner());
+      for (let tap = 1; tap <= 16; tap += 1) {
+        fireEvent.click(spinButton);
+        const spinner = readSpinner();
+        const current = rotationOf(spinner);
+
+        expect(current, `Spin Preview tap ${tap} must visibly rotate the wheel`).not.toBe(previous);
+        expect(
+          spinner.className,
+          `Spin Preview tap ${tap} must animate instead of jumping`
+        ).toContain('transition-transform');
+        expect(spinner.className).not.toContain('transition-none');
+
+        rotations.add(current);
+        previous = current;
+      }
+      expect(rotations.size).toBe(8);
     });
   });
 });

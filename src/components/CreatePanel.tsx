@@ -121,11 +121,22 @@ const WIZARD_PRIMARY =
 const WIZARD_SECONDARY =
   'inline-flex min-h-[48px] items-center justify-center gap-1.5 rounded-2xl border border-slate-300 bg-white px-4 font-display text-sm font-bold text-slate-800 hover:border-amber-500 hover:text-amber-800 disabled:opacity-40 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-200 dark:hover:border-amber-400 dark:hover:text-amber-300';
 
-let idSeed = 0;
+function collectPackIds(pack: GamePack): string[] {
+  return [...pack.puzzles, ...pack.teams, ...pack.wedges].map((entry) => entry.id);
+}
 
-function createId(prefix: string) {
-  idSeed += 1;
-  return `${prefix}-${idSeed}`;
+function createUniqueId(prefix: string, existingIds: Iterable<string>): string {
+  const used = new Set(existingIds);
+  const stamp = globalThis.crypto?.randomUUID?.().slice(0, 8);
+  let suffix = stamp ?? `${used.size + 1}`;
+  let attempt = 1;
+
+  while (used.has(`${prefix}-${suffix}`)) {
+    attempt += 1;
+    suffix = stamp ? `${stamp}-${attempt}` : `${used.size + attempt}`;
+  }
+
+  return `${prefix}-${suffix}`;
 }
 
 function getHexLuminance(hex: string): number {
@@ -386,8 +397,8 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({
   const [direction, setDirection] = useState<WizardDirection>('forward');
   const [notice, setNotice] = useState<string | null>(null);
   const [stepError, setStepError] = useState<string | null>(null);
-  const [spinIndex, setSpinIndex] = useState(0);
-  const [spinInstant, setSpinInstant] = useState(false);
+  const [spinStep, setSpinStep] = useState(0);
+  const [spinDirection, setSpinDirection] = useState<1 | -1>(1);
 
   const currentMeta = WIZARD_STEPS[step - 1];
   const activeTheme = STAGE_THEMES[pack.theme];
@@ -463,7 +474,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({
       teams: [
         ...pack.teams,
         {
-          id: createId('team'),
+          id: createUniqueId('team', collectPackIds(pack)),
           name: DEFAULT_TEAM_NAMES[index] ?? `Team ${index + 1}`,
           color: TEAM_COLOR_SWATCHES[(index * 2) % TEAM_COLOR_SWATCHES.length],
         },
@@ -478,7 +489,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({
 
   const addPuzzle = () => {
     const nextPuzzle: PuzzleItem = {
-      id: createId('puzzle'),
+      id: createUniqueId('puzzle', collectPackIds(pack)),
       category: 'Fun Word',
       phrase: 'SUNNY DAY',
       clue: 'Warm and bright outside!',
@@ -525,7 +536,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({
       wedges: [
         ...pack.wedges,
         {
-          id: createId('wedge'),
+          id: createUniqueId('wedge', collectPackIds(pack)),
           label: '250',
           type: 'POINTS',
           value: 250,
@@ -547,14 +558,13 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({
   };
 
   const handleSpinPreview = () => {
-    const next = spinIndex + 1;
-    if (next >= SPIN_ROTATIONS.length) {
-      setSpinInstant(true);
-      setSpinIndex(0);
+    const next = spinStep + spinDirection;
+    if (next < 0 || next >= SPIN_ROTATIONS.length) {
+      setSpinDirection(spinDirection === 1 ? -1 : 1);
+      setSpinStep(spinStep - spinDirection);
       return;
     }
-    setSpinInstant(false);
-    setSpinIndex(next);
+    setSpinStep(next);
   };
 
   const buildCleanPack = (puzzles: PuzzleItem[]): GamePack => ({
@@ -1221,6 +1231,15 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({
                     );
                   })}
                 </div>
+
+                <button
+                  type="button"
+                  onClick={addPuzzle}
+                  className={`${WIZARD_TOUCH} flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl border-2 border-dashed border-amber-400 bg-amber-50 px-3 font-display text-sm font-bold text-amber-800 hover:border-amber-500 hover:bg-amber-100 dark:border-amber-400/70 dark:bg-amber-400/10 dark:text-amber-200 dark:hover:bg-amber-400/15`}
+                >
+                  <Plus className="h-4 w-4 shrink-0" absoluteStrokeWidth strokeWidth={2.5} />
+                  <span>Add Another Round</span>
+                </button>
               </section>
             </div>
           )}
@@ -1253,11 +1272,8 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({
                       </svg>
                     </span>
                     <div
-                      className={`mt-2 ${
-                        spinInstant
-                          ? 'transition-none'
-                          : 'transition-transform duration-500 ease-[cubic-bezier(0.23,1,0.32,1)]'
-                      } ${SPIN_ROTATIONS[spinIndex]}`}
+                      data-testid="wheel-spinner"
+                      className={`mt-2 transition-transform duration-500 ease-[cubic-bezier(0.23,1,0.32,1)] ${SPIN_ROTATIONS[spinStep]}`}
                     >
                       <WheelPreview wedges={pack.wedges} />
                     </div>

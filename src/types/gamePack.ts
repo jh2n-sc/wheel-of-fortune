@@ -57,6 +57,22 @@ const VALID_WEDGE_TYPES = new Set<WedgeType>([
   'BANKRUPT',
 ]);
 
+/** Keeps a parsed item's ID when it is present and unused, otherwise claims the next free `prefix-N`. */
+function claimUniqueId(prefix: string, requested: unknown, seen: Set<string>): string {
+  const candidate = typeof requested === 'string' ? requested.trim() : '';
+  if (candidate && !seen.has(candidate)) {
+    seen.add(candidate);
+    return candidate;
+  }
+
+  let index = seen.size + 1;
+  while (seen.has(`${prefix}-${index}`)) index += 1;
+
+  const unique = `${prefix}-${index}`;
+  seen.add(unique);
+  return unique;
+}
+
 export function parseGamePackJson(rawText: string): { pack?: GamePack; error?: string } {
   try {
     const parsed = JSON.parse(rawText) as Partial<GamePack>;
@@ -68,9 +84,10 @@ export function parseGamePackJson(rawText: string): { pack?: GamePack; error?: s
       return { error: 'The JSON file must contain at least one puzzle in "puzzles".' };
     }
 
+    const seenPuzzleIds = new Set<string>();
     const sanitizedPuzzles: PuzzleItem[] = parsed.puzzles
-      .map((p, idx) => ({
-        id: typeof p?.id === 'string' && p.id.trim() ? p.id : `puzzle-${idx + 1}`,
+      .map((p) => ({
+        id: claimUniqueId('puzzle', p?.id, seenPuzzleIds),
         category:
           typeof p?.category === 'string' && p.category.trim()
             ? p.category.trim()
@@ -87,10 +104,11 @@ export function parseGamePackJson(rawText: string): { pack?: GamePack; error?: s
       return { error: 'None of the puzzles in the JSON file contained valid letters.' };
     }
 
+    const seenTeamIds = new Set<string>();
     const sanitizedTeams: TeamConfig[] =
       Array.isArray(parsed.teams) && parsed.teams.length > 0
         ? parsed.teams.slice(0, 4).map((t, idx) => ({
-            id: typeof t?.id === 'string' && t.id ? t.id : `team-${idx + 1}`,
+            id: claimUniqueId('team', t?.id, seenTeamIds),
             name:
               typeof t?.name === 'string' && t.name.trim()
                 ? t.name.trim().slice(0, 22)
@@ -105,14 +123,15 @@ export function parseGamePackJson(rawText: string): { pack?: GamePack; error?: s
             { id: 'team-2', name: 'Blue Rockets', color: '#3B82F6' },
           ];
 
+    const seenWedgeIds = new Set<string>();
     const sanitizedWedges: WheelWedgeConfig[] =
       Array.isArray(parsed.wedges) && parsed.wedges.length >= 6
-        ? parsed.wedges.slice(0, 16).map((w, idx) => {
+        ? parsed.wedges.slice(0, 16).map((w) => {
             const type: WedgeType = VALID_WEDGE_TYPES.has(w?.type as WedgeType)
               ? (w.type as WedgeType)
               : 'POINTS';
             return {
-              id: typeof w?.id === 'string' && w.id ? w.id : `wedge-${idx + 1}`,
+              id: claimUniqueId('wedge', w?.id, seenWedgeIds),
               label:
                 typeof w?.label === 'string' && w.label.trim()
                   ? w.label.trim().slice(0, 14)
