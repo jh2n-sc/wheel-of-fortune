@@ -3,6 +3,23 @@ apply plugin: 'com.android.application'
 android {
     namespace "com.classroom.wheeloffortune"
     compileSdk rootProject.ext.compileSdkVersion
+
+    // Release signing is driven entirely by environment variables so the keystore
+    // and its passwords never enter the repository. CI decodes ANDROID_KEYSTORE_BASE64
+    // into a throwaway file and exports the four variables below; a plain local
+    // `./gradlew assembleDebug` leaves every variable unset and builds unsigned.
+    signingConfigs {
+        release {
+            def ksPath = System.getenv("ANDROID_KEYSTORE_PATH")
+            if (ksPath) {
+                storeFile file(ksPath)
+                storePassword System.getenv("ANDROID_KEYSTORE_PASSWORD")
+                keyAlias System.getenv("ANDROID_KEY_ALIAS")
+                keyPassword System.getenv("ANDROID_KEY_PASSWORD")
+            }
+        }
+    }
+
     defaultConfig {
         applicationId(project.hasProperty("appId") ? project.property("appId").toString() : "com.classroom.wheeloffortune")
         minSdkVersion rootProject.ext.minSdkVersion
@@ -20,6 +37,11 @@ android {
         release {
             minifyEnabled false
             proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'
+            // Only attach the keystore when CI actually provided one, so a bare
+            // local release build keeps working without any signing material.
+            if (System.getenv("ANDROID_KEYSTORE_PATH")) {
+                signingConfig signingConfigs.release
+            }
         }
     }
 }

@@ -27,4 +27,20 @@ export default defineConfig({
     port: 3000,
     host: '0.0.0.0',
   },
+  build: {
+    rollupOptions: {
+      output: {
+        // Phaser alone is well over 1 MB, so leaving everything in one bundle
+        // produces a single multi-megabyte chunk the browser cannot cache
+        // independently. Vendor chunks let Phaser, the peer transport and the
+        // icon set be cached across deploys and parsed in parallel.
+        manualChunks(id) {
+          if (id.includes('node_modules/phaser')) return 'phaser';
+          if (id.includes('node_modules/peerjs')) return 'peerjs';
+          if (id.includes('node_modules/lucide-react')) return 'icons';
+          return undefined;
+        },
+      },
+    },
+  },
 });

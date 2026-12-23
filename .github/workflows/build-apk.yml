@@ -37,6 +37,13 @@ concurrency:
 jobs:
   build-apk:
     runs-on: ubuntu-latest
+    env:
+      # Keystore material is optional. When these secrets are absent the workflow
+      # still produces an installable debug APK instead of failing.
+      ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+      ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+      ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+      ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -129,6 +136,12 @@ jobs:
       - name: Type-check web app
         run: npm run lint
 
+      # Regressions fail here, before a single Gradle task runs, so a red test
+      # suite never costs a full APK compile. androidBuild.test.ts is excluded
+      # because it asserts on the APK this job is about to produce.
+      - name: Run unit & contract tests
+        run: npx vitest run --exclude tests/androidBuild.test.ts
+
       - name: Build web bundle with version & app ID
         env:
           APP_VERSION: ${{ steps.settings.outputs.clean_version }}
@@ -154,28 +167,66 @@ jobs:
               f.write(xml)
           PY
 
+      - name: Prepare release keystore
+        id: keystore
+        shell: bash
+        run: |
+          if [[ -n "${ANDROID_KEYSTORE_BASE64:-}" ]]; then
+            KEYSTORE_FILE="${RUNNER_TEMP}/release.keystore"
+            printf '%s' "${ANDROID_KEYSTORE_BASE64}" | base64 --decode > "${KEYSTORE_FILE}"
+            chmod 600 "${KEYSTORE_FILE}"
+            echo "ANDROID_KEYSTORE_PATH=${KEYSTORE_FILE}" >> "$GITHUB_ENV"
+            echo "configured=true" >> "$GITHUB_OUTPUT"
+            echo "::notice::Release keystore decoded. Building a signed release APK."
+          else
+            echo "configured=false" >> "$GITHUB_OUTPUT"
+            echo "::warning::Release signing secrets are not configured, so this run falls back to an unsigned debug APK. Add the ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS and ANDROID_KEY_PASSWORD repository secrets to publish a release-signed APK that upgrades in place without wiping localStorage."
+          fi
+
       - name: Build Android APK
         working-directory: android
+        shell: bash
         run: |
           chmod +x gradlew
-          ./gradlew assembleDebug \
-            -PappId="${{ steps.settings.outputs.app_id }}" \
-            -PversionName="${{ steps.settings.outputs.version_number }}" \
-            -PversionCode="${{ steps.settings.outputs.version_code }}"
+          GRADLE_ARGS=(
+            "-PappId=${{ steps.settings.outputs.app_id }}"
+            "-PversionName=${{ steps.settings.outputs.version_number }}"
+            "-PversionCode=${{ steps.settings.outputs.version_code }}"
+          )
+
+          if [[ "${{ steps.keystore.outputs.configured }}" == "true" ]]; then
+            ./gradlew assembleRelease "${GRADLE_ARGS[@]}"
+            echo "APK_SRC=android/app/build/outputs/apk/release/app-release.apk" >> "$GITHUB_ENV"
+          else
+            ./gradlew assembleDebug "${GRADLE_ARGS[@]}"
+            echo "APK_SRC=android/app/build/outputs/apk/debug/app-debug.apk" >> "$GITHUB_ENV"
+          fi
 
       - name: Verify APK metadata with aapt2 & stage artifact
         env:
           APP_ID: ${{ steps.settings.outputs.app_id }}
           VERSION_NUMBER: ${{ steps.settings.outputs.version_number }}
           APK_FILENAME: ${{ steps.settings.outputs.apk_filename }}
+          SIGNED: ${{ steps.keystore.outputs.configured }}
         run: |
-          APK_SRC="android/app/build/outputs/apk/debug/app-debug.apk"
+          APK_SRC="${APK_SRC:-android/app/build/outputs/apk/debug/app-debug.apk}"
+          if [[ ! -f "${APK_SRC}" ]]; then
+            echo "Expected APK at ${APK_SRC} was not produced." >&2
+            exit 1
+          fi
+
           AAPT2="$(ls -1 "${ANDROID_HOME}"/build-tools/*/aapt2 | tail -n 1)"
           BADGING="$("${AAPT2}" dump badging "${APK_SRC}")"
           echo "${BADGING}" | head -n 5
 
           echo "${BADGING}" | grep -q "package: name='${APP_ID}'"
           echo "${BADGING}" | grep -q "versionName='${VERSION_NUMBER}'"
+
+          if [[ "${SIGNED}" == "true" ]]; then
+            APKSIGNER="$(ls -1 "${ANDROID_HOME}"/build-tools/*/apksigner | tail -n 1)"
+            "${APKSIGNER}" verify --print-certs "${APK_SRC}"
+            echo "Release APK signature verified."
+          fi
 
           mkdir -p artifacts
           cp "${APK_SRC}" "artifacts/${APK_FILENAME}"

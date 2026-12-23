@@ -27,10 +27,16 @@ jobs:
           node-version: 22
 
       - name: Install dependencies
-        run: npm install --no-audit --no-fund
+        run: npm ci --no-audit --no-fund
 
       - name: Type-check
         run: npm run lint
+
+      # Runs before the production build so a broken commit can never reach the
+      # live site. androidBuild.test.ts is excluded because it inspects a compiled
+      # APK and needs the Android SDK, which this runner does not provision.
+      - name: Run test suite
+        run: npx vitest run --exclude tests/androidBuild.test.ts
 
       - name: Build for GitHub Pages
         env:
