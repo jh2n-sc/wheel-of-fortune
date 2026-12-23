@@ -1,6 +1,12 @@
+/** Minimum gap between peg ticks so a fast spin cannot spawn an oscillator per frame. */
+const PEG_TICK_MIN_INTERVAL_MS = 35;
+const WHOOSH_NOISE_DURATION_SECONDS = 0.18;
+
 class KidsShowSoundEngine {
   private ctx: AudioContext | null = null;
   private enabled = true;
+  private lastPegTickAt = Number.NEGATIVE_INFINITY;
+  private whooshNoiseBuffer: AudioBuffer | null = null;
 
   public setEnabled(value: boolean) {
     this.enabled = value;
@@ -8,6 +14,25 @@ class KidsShowSoundEngine {
 
   public isEnabled(): boolean {
     return this.enabled;
+  }
+
+  private now(): number {
+    if (typeof performance !== 'undefined' && typeof performance.now === 'function') {
+      return performance.now();
+    }
+    return Date.now();
+  }
+
+  public dispose(): void {
+    const ctx = this.ctx;
+    this.ctx = null;
+    this.whooshNoiseBuffer = null;
+    this.lastPegTickAt = Number.NEGATIVE_INFINITY;
+    try {
+      ctx?.close?.().catch?.(() => {});
+    } catch {
+      // Disposing an already-closed context must never surface to the caller.
+    }
   }
 
   private getContext(): AudioContext | null {
@@ -18,6 +43,8 @@ class KidsShowSoundEngine {
         (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
       if (AudioCtx) {
         this.ctx = new AudioCtx();
+        // The cached noise buffer belongs to the previous context.
+        this.whooshNoiseBuffer = null;
       }
     }
     if (this.ctx && this.ctx.state === 'suspended') {
@@ -26,9 +53,30 @@ class KidsShowSoundEngine {
     return this.ctx;
   }
 
+  /** One shared noise buffer per engine, reused by every swing whoosh. */
+  private getWhooshNoiseBuffer(ctx: AudioContext): AudioBuffer {
+    if (this.whooshNoiseBuffer && this.whooshNoiseBuffer.sampleRate === ctx.sampleRate) {
+      return this.whooshNoiseBuffer;
+    }
+
+    const bufferSize = Math.max(1, Math.floor(ctx.sampleRate * WHOOSH_NOISE_DURATION_SECONDS));
+    const buffer = ctx.createBuffer(1, bufferSize, ctx.sampleRate);
+    const data = buffer.getChannelData(0);
+    for (let i = 0; i < bufferSize; i += 1) {
+      data[i] = (Math.random() * 2 - 1) * (1 - i / bufferSize);
+    }
+
+    this.whooshNoiseBuffer = buffer;
+    return buffer;
+  }
+
   public playPegTick(speedRatio = 0.5) {
     const ctx = this.getContext();
     if (!ctx) return;
+
+    const stamp = this.now();
+    if (stamp - this.lastPegTickAt < PEG_TICK_MIN_INTERVAL_MS) return;
+    this.lastPegTickAt = stamp;
 
     const now = ctx.currentTime;
     const osc = ctx.createOscillator();
@@ -210,14 +258,9 @@ class KidsShowSoundEngine {
     osc.start(now);
     osc.stop(now + duration + 0.02);
 
-    // Brief bandpass-filtered noise puff layered underneath
-    const noiseDuration = 0.18;
-    const bufferSize = Math.max(1, Math.floor(ctx.sampleRate * noiseDuration));
-    const buffer = ctx.createBuffer(1, bufferSize, ctx.sampleRate);
-    const data = buffer.getChannelData(0);
-    for (let i = 0; i < bufferSize; i++) {
-      data[i] = (Math.random() * 2 - 1) * (1 - i / bufferSize);
-    }
+    // Brief bandpass-filtered noise puff layered underneath, reusing the cached buffer
+    const noiseDuration = WHOOSH_NOISE_DURATION_SECONDS;
+    const buffer = this.getWhooshNoiseBuffer(ctx);
 
     const noise = ctx.createBufferSource();
     noise.buffer = buffer;
