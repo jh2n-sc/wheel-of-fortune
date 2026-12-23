@@ -3,6 +3,19 @@ import { ALPHABET, STAGE_THEMES, VOWELS } from '../data/presets';
 import type { PuzzleItem, StageThemeId, WheelWedgeConfig } from '../types/gamePack';
 import { STAGE_RENDER_SCALE } from './ClassroomWheelScene';
 import type { HostMenuLoadNotice, HostMenuTeamItem } from './HostMenuOverlay';
+import {
+  addHiDpiText,
+  destroyChildrenSafely,
+  fitTextToBox,
+  hexToNum,
+  isEditableEventTarget,
+  isReducedMotionPreferred,
+  lighten,
+  PHASER_FONTS,
+  stopPhaserEventPropagation,
+  type PhaserInputEventHandler as InputEventHandler,
+  type PhaserOverOutEventHandler as OverOutEventHandler,
+} from './uiKit';
 
 export interface HostConsoleState {
   packTitle: string;
@@ -64,17 +77,6 @@ export interface HostConsoleCallbacks {
 }
 
 type TextStyle = Phaser.Types.GameObjects.Text.TextStyle;
-type OverOutEventHandler = (
-  pointer: Phaser.Input.Pointer,
-  event: Phaser.Types.Input.EventData
-) => void;
-
-type InputEventHandler = (
-  pointer: Phaser.Input.Pointer,
-  localX: number,
-  localY: number,
-  event: Phaser.Types.Input.EventData
-) => void;
 
 interface ButtonOptions {
   onClick: () => void;
@@ -103,9 +105,9 @@ interface PillOptions {
 
 type LetterTileStatus = 'hit' | 'miss' | 'vowel' | 'consonant' | 'disabled';
 
-const FONT_DISPLAY = 'Fredoka, system-ui, sans-serif';
-const FONT_BODY = '"Plus Jakarta Sans", system-ui, sans-serif';
-const FONT_MONO = '"JetBrains Mono", monospace';
+const FONT_DISPLAY = PHASER_FONTS.display;
+const FONT_BODY = PHASER_FONTS.sans;
+const FONT_MONO = PHASER_FONTS.mono;
 const GOLD = '#FACC15';
 const THEME_IDS = Object.keys(STAGE_THEMES) as StageThemeId[];
 const THEME_SHORT_LABEL: Record<StageThemeId, string> = {
@@ -115,16 +117,13 @@ const THEME_SHORT_LABEL: Record<StageThemeId, string> = {
   space: 'Space',
 };
 
-function hexToNum(hex: string): number {
-  const parsed = parseInt(hex.replace('#', ''), 16);
-  return Number.isNaN(parsed) ? 0x3b82f6 : parsed;
-}
-
-function lighten(hex: number): number {
-  const r = Math.min(255, ((hex >> 16) & 0xff) + 22);
-  const g = Math.min(255, ((hex >> 8) & 0xff) + 22);
-  const b = Math.min(255, (hex & 0xff) + 22);
-  return (r << 16) | (g << 8) | b;
+/**
+ * uiKit types its teardown scene structurally so the module stays Phaser-free, while
+ * Phaser's TweenManager narrows `killTweensOf` to `object | any[]`. This adapts the
+ * real scene to that structural parameter without loosening the helper itself.
+ */
+function teardownScope(scene: Phaser.Scene) {
+  return scene as unknown as Parameters<typeof destroyChildrenSafely>[0];
 }
 
 function noticeKey(notice: HostMenuLoadNotice | null): string {
@@ -194,11 +193,7 @@ export class HostConsoleScene extends Phaser.Scene {
   private toastKey = '';
   private toastDismissedKey = '';
   private toastTimer?: Phaser.Time.TimerEvent;
-
-  private readonly stopInput = (...args: unknown[]) => {
-    const maybeEvent = args[args.length - 1] as { stopPropagation?: () => void } | undefined;
-    maybeEvent?.stopPropagation?.();
-  };
+  private currentRenderKey = '';
 
   constructor(callbacks: HostConsoleCallbacks, compact = false) {
     super({ key: 'HostConsoleScene' });
@@ -244,7 +239,11 @@ export class HostConsoleScene extends Phaser.Scene {
     };
     if (!this.created) return;
 
-    this.rebuild();
+    // C8: the console tree is a pure function of this key, so an unchanged state
+    // (a heartbeat, a re-render from React) must not tear down and rebuild it.
+    if (this.computeRenderKey() !== this.currentRenderKey) {
+      this.rebuild();
+    }
     if (previous.isDraggingJson !== next.isDraggingJson) {
       this.renderDragOverlay();
     }
@@ -281,17 +280,52 @@ export class HostConsoleScene extends Phaser.Scene {
     this.toastContainer = undefined;
   }
 
-  private prefersReducedMotion(): boolean {
-    return (
-      typeof window !== 'undefined' &&
-      Boolean(window.matchMedia?.('(prefers-reduced-motion: reduce)').matches)
-    );
+  /** Every field that changes the rebuilt console tree; drag and toast render alone. */
+  private computeRenderKey(): string {
+    const s = this.state;
+    return JSON.stringify([
+      s.packTitle,
+      s.roundIndex,
+      s.totalRounds,
+      s.currentPuzzle?.id ?? '',
+      s.currentPuzzle?.phrase ?? '',
+      s.currentPuzzle?.category ?? '',
+      s.currentPuzzle?.clue ?? '',
+      s.revealedLetters,
+      s.usedLetters,
+      s.activeWedge?.id ?? '',
+      s.activeWedge?.label ?? '',
+      s.activeWedge?.value ?? 0,
+      s.teacherPrompt,
+      s.liveTheme,
+      s.showClue,
+      s.roundSolved,
+      s.roundRevealOnly,
+      s.isSpinning,
+      s.isInputLocked,
+      s.canSpin,
+      s.canPickConsonant,
+      s.canPickVowel,
+      s.canToggleStageView,
+      s.freeVowels,
+      s.vowelCost,
+      s.remainingHintCount,
+      s.isLettersView,
+      s.teams.map((team) => [team.id, team.name, team.color, team.score]),
+      s.activeTeamIndex,
+      s.requireSpin,
+      s.soundEnabled,
+      s.tvConnected,
+      s.isSplitScreen,
+    ]);
   }
 
   private setupKeyboard() {
     const keyboard = this.input.keyboard;
     if (!keyboard) return;
     keyboard.on('keydown-SPACE', (event: KeyboardEvent) => {
+      // B10: a focused input, button, link or contenteditable owns the keyboard.
+      if (isEditableEventTarget(event?.target)) return;
       event?.preventDefault?.();
       const s = this.state;
       if (s.canSpin && !s.isSpinning && !s.roundSolved && !s.isInputLocked) {
@@ -299,6 +333,8 @@ export class HostConsoleScene extends Phaser.Scene {
       }
     });
     keyboard.on('keydown', (event: KeyboardEvent) => {
+      // B10: never turn typing in a text field into a letter pick.
+      if (isEditableEventTarget(event?.target)) return;
       if (event?.repeat) return;
       const key = (event?.key ?? '').toUpperCase();
       if (!/^[A-Z]$/.test(key)) return;
@@ -319,7 +355,8 @@ export class HostConsoleScene extends Phaser.Scene {
   private rebuild() {
     const root = this.root;
     if (!root) return;
-    root.removeAll(true);
+    this.currentRenderKey = this.computeRenderKey();
+    destroyChildrenSafely(teardownScope(this), root);
 
     const bg = this.add
       .rectangle(0, 0, this.logicalW, this.logicalH, 0x0b1222, 1)
@@ -364,7 +401,7 @@ export class HostConsoleScene extends Phaser.Scene {
         color: '#94A3B8',
       }
     );
-    this.fitTextToBox(subtitle, 430, 16);
+    fitTextToBox(subtitle, 430, 16);
 
     const tv = this.tvPillInfo(false);
     this.addPill(root, 640, 34, tv.label, {
@@ -598,7 +635,7 @@ export class HostConsoleScene extends Phaser.Scene {
       0.5,
       0.5
     );
-    this.fitTextToBox(hint, 470, 16);
+    fitTextToBox(hint, 470, 16);
   }
 
   // ------------------------------------------------------------------
@@ -817,7 +854,7 @@ export class HostConsoleScene extends Phaser.Scene {
       0.5,
       0.5
     );
-    this.fitTextToBox(hint, 600, 14);
+    fitTextToBox(hint, 600, 14);
   }
 
   // ------------------------------------------------------------------
@@ -915,7 +952,7 @@ export class HostConsoleScene extends Phaser.Scene {
       0,
       0
     );
-    this.fitTextToBox(phrase, w - padX * 2, compact ? 24 : 32);
+    fitTextToBox(phrase, w - padX * 2, compact ? 24 : 32);
 
     // Live board mask.
     const mask = this.addTextTo(
@@ -930,7 +967,7 @@ export class HostConsoleScene extends Phaser.Scene {
         color: '#FDE68A',
       }
     );
-    this.fitTextToBox(mask, w - padX * 2, compact ? 16 : 20);
+    fitTextToBox(mask, w - padX * 2, compact ? 16 : 20);
 
     // Clue (dimmed while hidden on the TV).
     const clue = this.addTextTo(
@@ -944,7 +981,7 @@ export class HostConsoleScene extends Phaser.Scene {
         color: '#CBD5E1',
       }
     );
-    this.fitTextToBox(clue, w - padX * 2, compact ? 16 : 18);
+    fitTextToBox(clue, w - padX * 2, compact ? 16 : 18);
     if (!s.showClue) clue.setAlpha(0.55);
 
     // Teacher prompt line.
@@ -960,7 +997,7 @@ export class HostConsoleScene extends Phaser.Scene {
         color: '#93C5FD',
       }
     );
-    this.fitTextToBox(prompt, w - padX * 2, compact ? 16 : 18);
+    fitTextToBox(prompt, w - padX * 2, compact ? 16 : 18);
   }
 
   private buildLetterPad(
@@ -1075,19 +1112,19 @@ export class HostConsoleScene extends Phaser.Scene {
     const hit = this.add.rectangle(0, 0, w, h, 0xffffff, 0.001);
     hit.setInteractive({ useHandCursor: true });
     hit.on('pointerover', ((_pointer, event) => {
-      event?.stopPropagation?.();
+      stopPhaserEventPropagation(event);
       drawFace(true);
       this.tweens.killTweensOf(tile);
       this.tweens.add({ targets: tile, scale: 1.08, duration: 90, ease: 'Quad.easeOut' });
     }) as OverOutEventHandler);
     hit.on('pointerout', ((_pointer, event) => {
-      event?.stopPropagation?.();
+      stopPhaserEventPropagation(event);
       drawFace(false);
       this.tweens.killTweensOf(tile);
       this.tweens.add({ targets: tile, scale: 1, duration: 110, ease: 'Quad.easeOut' });
     }) as OverOutEventHandler);
     hit.on('pointerdown', ((_pointer, _x, _y, event) => {
-      event?.stopPropagation?.();
+      stopPhaserEventPropagation(event);
       this.tweens.killTweensOf(tile);
       this.tweens.add({
         targets: tile,
@@ -1098,7 +1135,7 @@ export class HostConsoleScene extends Phaser.Scene {
       });
       this.callbacks.onPickLetter(letter);
     }) as InputEventHandler);
-    hit.on('pointerup', this.stopInput);
+    hit.on('pointerup', stopPhaserEventPropagation);
     tile.add(hit);
     parent.add(tile);
   }
@@ -1229,7 +1266,7 @@ export class HostConsoleScene extends Phaser.Scene {
       fontStyle: 'bold',
       color: active ? '#FDE68A' : '#FFFFFF',
     });
-    this.fitTextToBox(name, active ? activeNameMax : idleNameMax, h - 12);
+    fitTextToBox(name, active ? activeNameMax : idleNameMax, h - 12);
 
     if (active) {
       const turnBg = this.add.graphics();
@@ -1261,17 +1298,17 @@ export class HostConsoleScene extends Phaser.Scene {
     const selectHit = this.add.rectangle(-halfW + selectW / 2, 0, selectW, h, 0xffffff, 0.001);
     selectHit.setInteractive({ useHandCursor: true });
     selectHit.on('pointerover', ((_pointer, event) => {
-      event?.stopPropagation?.();
+      stopPhaserEventPropagation(event);
       this.tweens.killTweensOf(row);
       this.tweens.add({ targets: row, scale: 1.015, duration: 100, ease: 'Quad.easeOut' });
     }) as OverOutEventHandler);
     selectHit.on('pointerout', ((_pointer, event) => {
-      event?.stopPropagation?.();
+      stopPhaserEventPropagation(event);
       this.tweens.killTweensOf(row);
       this.tweens.add({ targets: row, scale: 1, duration: 120, ease: 'Quad.easeOut' });
     }) as OverOutEventHandler);
     selectHit.on('pointerdown', ((_pointer, _x, _y, event) => {
-      event?.stopPropagation?.();
+      stopPhaserEventPropagation(event);
       this.tweens.killTweensOf(row);
       this.tweens.add({
         targets: row,
@@ -1282,7 +1319,7 @@ export class HostConsoleScene extends Phaser.Scene {
       });
       this.callbacks.onSelectTeam(index);
     }) as InputEventHandler);
-    selectHit.on('pointerup', this.stopInput);
+    selectHit.on('pointerup', stopPhaserEventPropagation);
     row.add(selectHit);
 
     const score = this.addTextTo(
@@ -1300,7 +1337,7 @@ export class HostConsoleScene extends Phaser.Scene {
       0.5,
       0.5
     );
-    this.fitTextToBox(score, scoreMaxW, h - 12);
+    fitTextToBox(score, scoreMaxW, h - 12);
 
     this.addButton(row, minusCx, 0, btnW, btnH, '-100', {
       onClick: () => this.callbacks.onAdjustTeamScore(index, -100),
@@ -1364,7 +1401,7 @@ export class HostConsoleScene extends Phaser.Scene {
         this.dragMounted = true;
       }
       container.setVisible(true);
-      if (this.prefersReducedMotion()) {
+      if (isReducedMotionPreferred()) {
         container.setAlpha(1);
       } else {
         container.setAlpha(0);
@@ -1379,7 +1416,7 @@ export class HostConsoleScene extends Phaser.Scene {
       this.dragMounted = false;
       container.setVisible(false).setAlpha(0);
     };
-    if (!this.dragMounted || this.prefersReducedMotion()) {
+    if (!this.dragMounted || isReducedMotionPreferred()) {
       finish();
       return;
     }
@@ -1425,19 +1462,19 @@ export class HostConsoleScene extends Phaser.Scene {
       0.5,
       0.5
     );
-    this.fitTextToBox(label, cardW - 56, cardH - 40);
+    fitTextToBox(label, cardW - 56, cardH - 40);
 
     const hit = this.add.rectangle(0, 0, W, H, 0xffffff, 0.001);
     hit.setInteractive({ useHandCursor: true });
     hit.on('pointerdown', ((_pointer, _x, _y, event) => {
-      event?.stopPropagation?.();
+      stopPhaserEventPropagation(event);
     }) as InputEventHandler);
-    hit.on('pointerup', this.stopInput);
+    hit.on('pointerup', stopPhaserEventPropagation);
     hit.on('pointerover', ((_pointer, event) => {
-      event?.stopPropagation?.();
+      stopPhaserEventPropagation(event);
     }) as OverOutEventHandler);
     hit.on('pointerout', ((_pointer, event) => {
-      event?.stopPropagation?.();
+      stopPhaserEventPropagation(event);
     }) as OverOutEventHandler);
     container.add(hit);
   }
@@ -1469,7 +1506,7 @@ export class HostConsoleScene extends Phaser.Scene {
         this.toastMounted = false;
         container.setVisible(false).setAlpha(0);
       };
-      if (!this.toastMounted || this.prefersReducedMotion()) {
+      if (!this.toastMounted || isReducedMotionPreferred()) {
         finish();
         return;
       }
@@ -1487,7 +1524,7 @@ export class HostConsoleScene extends Phaser.Scene {
     this.buildToastContent(container, notice);
     this.toastMounted = true;
     container.setVisible(true);
-    if (this.prefersReducedMotion()) {
+    if (isReducedMotionPreferred()) {
       container.setAlpha(1);
     } else {
       container.setAlpha(0);
@@ -1533,7 +1570,7 @@ export class HostConsoleScene extends Phaser.Scene {
       0.5,
       0.5
     );
-    this.fitTextToBox(text, width - 64, 42);
+    fitTextToBox(text, width - 64, 42);
   }
 
   // ------------------------------------------------------------------
@@ -1648,20 +1685,17 @@ export class HostConsoleScene extends Phaser.Scene {
   private addText(
     x: number,
     y: number,
-    text: string | string[],
+    text: string,
     style: TextStyle = {}
   ): Phaser.GameObjects.Text {
-    return this.add.text(x, y, text, {
-      ...style,
-      resolution: STAGE_RENDER_SCALE,
-    });
+    return addHiDpiText(this, x, y, text, style, STAGE_RENDER_SCALE);
   }
 
   private addTextTo(
     parent: Phaser.GameObjects.Container,
     x: number,
     y: number,
-    text: string | string[],
+    text: string,
     style: TextStyle,
     originX = 0,
     originY = 0.5
@@ -1669,19 +1703,6 @@ export class HostConsoleScene extends Phaser.Scene {
     const object = this.addText(x, y, text, style).setOrigin(originX, originY);
     parent.add(object);
     return object;
-  }
-
-  private fitTextToBox(
-    text: Phaser.GameObjects.Text,
-    maxWidth: number,
-    maxHeight = Number.POSITIVE_INFINITY
-  ) {
-    const scale = Math.min(
-      1,
-      maxWidth / Math.max(1, text.width),
-      maxHeight / Math.max(1, text.height)
-    );
-    if (scale < 1) text.setScale(scale);
   }
 
   private addCard(
@@ -1743,20 +1764,20 @@ export class HostConsoleScene extends Phaser.Scene {
       const hit = this.add.rectangle(0, 0, w, height, 0xffffff, 0.001);
       hit.setInteractive({ useHandCursor: true });
       hit.on('pointerover', ((_pointer, event) => {
-        event?.stopPropagation?.();
+        stopPhaserEventPropagation(event);
         this.tweens.killTweensOf(pill);
         this.tweens.add({ targets: pill, scale: 1.05, duration: 90, ease: 'Quad.easeOut' });
       }) as OverOutEventHandler);
       hit.on('pointerout', ((_pointer, event) => {
-        event?.stopPropagation?.();
+        stopPhaserEventPropagation(event);
         this.tweens.killTweensOf(pill);
         this.tweens.add({ targets: pill, scale: 1, duration: 110, ease: 'Quad.easeOut' });
       }) as OverOutEventHandler);
       hit.on('pointerdown', ((_pointer, _x, _y, event) => {
-        event?.stopPropagation?.();
+        stopPhaserEventPropagation(event);
         options.onClick?.();
       }) as InputEventHandler);
-      hit.on('pointerup', this.stopInput);
+      hit.on('pointerup', stopPhaserEventPropagation);
       pill.add(hit);
     }
 
@@ -1818,7 +1839,7 @@ export class HostConsoleScene extends Phaser.Scene {
       color: options.textColor ?? '#F8FAFC',
       align: 'center',
     }).setOrigin(0.5);
-    this.fitTextToBox(text, width - (options.swatchColor ? 48 : 14), height - 8);
+    fitTextToBox(text, width - (options.swatchColor ? 48 : 14), height - 8);
     button.add(text);
 
     if (options.disabled) {
@@ -1830,7 +1851,7 @@ export class HostConsoleScene extends Phaser.Scene {
     const hit = this.add.rectangle(0, 0, width, height, 0xffffff, 0.001);
     hit.setInteractive({ useHandCursor: true });
     hit.on('pointerover', ((_pointer, event) => {
-      event?.stopPropagation?.();
+      stopPhaserEventPropagation(event);
       drawFace(true);
       this.tweens.killTweensOf(button);
       this.tweens.add({
@@ -1841,7 +1862,7 @@ export class HostConsoleScene extends Phaser.Scene {
       });
     }) as OverOutEventHandler);
     hit.on('pointerout', ((_pointer, event) => {
-      event?.stopPropagation?.();
+      stopPhaserEventPropagation(event);
       drawFace(false);
       this.tweens.killTweensOf(button);
       this.tweens.add({
@@ -1852,7 +1873,7 @@ export class HostConsoleScene extends Phaser.Scene {
       });
     }) as OverOutEventHandler);
     hit.on('pointerdown', ((_pointer, _x, _y, event) => {
-      event?.stopPropagation?.();
+      stopPhaserEventPropagation(event);
       this.tweens.killTweensOf(button);
       this.tweens.add({
         targets: button,
@@ -1863,7 +1884,7 @@ export class HostConsoleScene extends Phaser.Scene {
       });
       options.onClick();
     }) as InputEventHandler);
-    hit.on('pointerup', this.stopInput);
+    hit.on('pointerup', stopPhaserEventPropagation);
     button.add(hit);
     parent.add(button);
     return button;

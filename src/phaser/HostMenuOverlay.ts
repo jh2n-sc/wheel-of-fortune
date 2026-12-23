@@ -2,6 +2,18 @@ import Phaser from 'phaser';
 import { STAGE_THEMES } from '../data/presets';
 import type { PuzzleItem, StageThemeId } from '../types/gamePack';
 import { STAGE_RENDER_SCALE } from './ClassroomWheelScene';
+import {
+  addHiDpiText,
+  destroyChildrenSafely,
+  fitTextToBox,
+  hexToNum,
+  isReducedMotionPreferred,
+  lighten,
+  PHASER_FONTS,
+  stopPhaserEventPropagation,
+  type PhaserInputEventHandler as InputEventHandler,
+  type PhaserOverOutEventHandler as OverOutEventHandler,
+} from './uiKit';
 
 export interface HostMenuTeamItem {
   id: string;
@@ -70,17 +82,6 @@ export interface HostMenuOverlayCallbacks {
 }
 
 type TextStyle = Phaser.Types.GameObjects.Text.TextStyle;
-type OverOutEventHandler = (
-  pointer: Phaser.Input.Pointer,
-  event: Phaser.Types.Input.EventData
-) => void;
-
-type InputEventHandler = (
-  pointer: Phaser.Input.Pointer,
-  localX: number,
-  localY: number,
-  event: Phaser.Types.Input.EventData
-) => void;
 
 interface ButtonOptions {
   onClick: () => void;
@@ -96,11 +97,20 @@ interface ButtonOptions {
   active?: boolean;
 }
 
-const FONT_DISPLAY = 'Fredoka, system-ui, sans-serif';
-const FONT_BODY = '"Plus Jakarta Sans", system-ui, sans-serif';
-const FONT_MONO = '"JetBrains Mono", monospace';
+const FONT_DISPLAY = PHASER_FONTS.display;
+const FONT_BODY = PHASER_FONTS.sans;
+const FONT_MONO = PHASER_FONTS.mono;
 const GOLD = '#FACC15';
 const THEME_IDS = Object.keys(STAGE_THEMES) as StageThemeId[];
+
+/**
+ * uiKit types its teardown scene structurally so the module stays Phaser-free, while
+ * Phaser's TweenManager narrows `killTweensOf` to `object | any[]`. This adapts the
+ * owning scene to that structural parameter without loosening the helper itself.
+ */
+function teardownScope(scene: Phaser.Scene) {
+  return scene as unknown as Parameters<typeof destroyChildrenSafely>[0];
+}
 
 function closedState(): HostMenuOverlayState {
   return {
@@ -127,20 +137,8 @@ function closedState(): HostMenuOverlayState {
   };
 }
 
-function hexToNum(hex: string): number {
-  const parsed = parseInt(hex.replace('#', ''), 16);
-  return Number.isNaN(parsed) ? 0x3b82f6 : parsed;
-}
-
 function noticeKey(notice: HostMenuLoadNotice | null): string {
   return notice ? `${notice.type}:${notice.text}` : '';
-}
-
-function lighten(hex: number): number {
-  const r = Math.min(255, ((hex >> 16) & 0xff) + 22);
-  const g = Math.min(255, ((hex >> 8) & 0xff) + 22);
-  const b = Math.min(255, (hex & 0xff) + 22);
-  return (r << 16) | (g << 8) | b;
 }
 
 export class HostMenuOverlay {
@@ -164,11 +162,6 @@ export class HostMenuOverlay {
   private toastTimer?: Phaser.Time.TimerEvent;
   private destroyed = false;
 
-  private readonly stopInput = (...args: unknown[]) => {
-    const maybeEvent = args[args.length - 1] as { stopPropagation?: () => void } | undefined;
-    maybeEvent?.stopPropagation?.();
-  };
-
   constructor(scene: Phaser.Scene, callbacks: HostMenuOverlayCallbacks) {
     this.scene = scene;
     this.callbacks = callbacks;
@@ -181,12 +174,12 @@ export class HostMenuOverlay {
       .setVisible(false);
     this.dimmer.setInteractive({ useHandCursor: true });
     this.dimmer.on('pointerdown', ((_pointer, _x, _y, event) => {
-      event?.stopPropagation?.();
+      stopPhaserEventPropagation(event);
       if (this.state.isOpen) this.callbacks.onClose();
     }) as InputEventHandler);
-    this.dimmer.on('pointerup', this.stopInput);
-    this.dimmer.on('pointerover', this.stopInput);
-    this.dimmer.on('pointerout', this.stopInput);
+    this.dimmer.on('pointerup', stopPhaserEventPropagation);
+    this.dimmer.on('pointerover', stopPhaserEventPropagation);
+    this.dimmer.on('pointerout', stopPhaserEventPropagation);
     if (this.dimmer.input) this.dimmer.input.enabled = false;
 
     // The container persists, but its private children exist only while open.
@@ -274,7 +267,7 @@ export class HostMenuOverlay {
     roots.forEach((root) => {
       if (!root) return;
       this.scene.tweens.killTweensOf(root);
-      root.removeAll(true);
+      destroyChildrenSafely(teardownScope(this.scene), root);
       root.destroy();
     });
     if (this.dimmer) {
@@ -289,30 +282,20 @@ export class HostMenuOverlay {
     this.toastContainer = undefined;
   }
 
-  private prefersReducedMotion(): boolean {
-    return (
-      typeof window !== 'undefined' &&
-      Boolean(window.matchMedia?.('(prefers-reduced-motion: reduce)').matches)
-    );
-  }
-
   private addText(
     x: number,
     y: number,
-    text: string | string[],
+    text: string,
     style: TextStyle = {}
   ): Phaser.GameObjects.Text {
-    return this.scene.add.text(x, y, text, {
-      ...style,
-      resolution: STAGE_RENDER_SCALE,
-    });
+    return addHiDpiText(this.scene, x, y, text, style, STAGE_RENDER_SCALE);
   }
 
   private addTextTo(
     parent: Phaser.GameObjects.Container,
     x: number,
     y: number,
-    text: string | string[],
+    text: string,
     style: TextStyle,
     originX = 0,
     originY = 0.5
@@ -320,19 +303,6 @@ export class HostMenuOverlay {
     const object = this.addText(x, y, text, style).setOrigin(originX, originY);
     parent.add(object);
     return object;
-  }
-
-  private fitTextToBox(
-    text: Phaser.GameObjects.Text,
-    maxWidth: number,
-    maxHeight = Number.POSITIVE_INFINITY
-  ) {
-    const scale = Math.min(
-      1,
-      maxWidth / Math.max(1, text.width),
-      maxHeight / Math.max(1, text.height)
-    );
-    if (scale < 1) text.setScale(scale);
   }
 
   private buildCornerButton() {
@@ -354,7 +324,7 @@ export class HostMenuOverlay {
     const hit = this.scene.add.rectangle(0, 0, 44, 44, 0xffffff, 0.001);
     hit.setInteractive({ useHandCursor: true });
     hit.on('pointerover', ((_pointer, event) => {
-      event?.stopPropagation?.();
+      stopPhaserEventPropagation(event);
       this.cornerTooltip?.setVisible(true);
       this.scene.tweens.killTweensOf(button);
       this.scene.tweens.add({
@@ -365,7 +335,7 @@ export class HostMenuOverlay {
       });
     }) as OverOutEventHandler);
     hit.on('pointerout', ((_pointer, event) => {
-      event?.stopPropagation?.();
+      stopPhaserEventPropagation(event);
       this.cornerTooltip?.setVisible(false);
       this.scene.tweens.killTweensOf(button);
       this.scene.tweens.add({
@@ -376,7 +346,7 @@ export class HostMenuOverlay {
       });
     }) as OverOutEventHandler);
     hit.on('pointerdown', ((_pointer, _x, _y, event) => {
-      event?.stopPropagation?.();
+      stopPhaserEventPropagation(event);
       this.scene.tweens.killTweensOf(button);
       this.scene.tweens.add({
         targets: button,
@@ -387,7 +357,7 @@ export class HostMenuOverlay {
       });
       this.callbacks.onToggleOpen();
     }) as InputEventHandler);
-    hit.on('pointerup', this.stopInput);
+    hit.on('pointerup', stopPhaserEventPropagation);
     button.add([badge, hit]);
     this.cornerButton = button;
 
@@ -421,7 +391,7 @@ export class HostMenuOverlay {
       if (this.dimmer.input) this.dimmer.input.enabled = true;
     }
 
-    if (this.prefersReducedMotion()) {
+    if (isReducedMotionPreferred()) {
       modal.setScale(1).setAlpha(1);
       this.dimmer?.setAlpha(0.72);
       return;
@@ -462,7 +432,7 @@ export class HostMenuOverlay {
 
     const finish = () => {
       if (token !== this.modalTransition || this.state.isOpen) return;
-      modal.removeAll(true);
+      destroyChildrenSafely(teardownScope(this.scene), modal);
       modal.setVisible(false).setAlpha(0).setScale(0.9);
       this.modalMounted = false;
       if (this.dimmer) {
@@ -471,7 +441,7 @@ export class HostMenuOverlay {
       }
     };
 
-    if (!this.modalMounted || this.prefersReducedMotion()) {
+    if (!this.modalMounted || isReducedMotionPreferred()) {
       finish();
       return;
     }
@@ -508,7 +478,7 @@ export class HostMenuOverlay {
   private rebuildModal() {
     const modal = this.modalContainer;
     if (!modal || !this.state.isOpen) return;
-    modal.removeAll(true);
+    destroyChildrenSafely(teardownScope(this.scene), modal);
     this.modalMounted = true;
     this.buildModalContent(modal);
   }
@@ -526,7 +496,7 @@ export class HostMenuOverlay {
         this.dragMounted = true;
       }
       container.setVisible(true);
-      if (this.prefersReducedMotion()) {
+      if (isReducedMotionPreferred()) {
         container.setAlpha(1);
       } else {
         container.setAlpha(0);
@@ -546,7 +516,7 @@ export class HostMenuOverlay {
       this.dragMounted = false;
       container.setVisible(false).setAlpha(0);
     };
-    if (!this.dragMounted || this.prefersReducedMotion()) {
+    if (!this.dragMounted || isReducedMotionPreferred()) {
       finish();
       return;
     }
@@ -588,14 +558,14 @@ export class HostMenuOverlay {
       0.5,
       0.5
     );
-    this.fitTextToBox(label, 560, 88);
+    fitTextToBox(label, 560, 88);
 
     const hit = this.scene.add.rectangle(0, 0, 1280, 720, 0xffffff, 0.001);
     hit.setInteractive({ useHandCursor: true });
-    hit.on('pointerdown', this.stopInput);
-    hit.on('pointerup', this.stopInput);
-    hit.on('pointerover', this.stopInput);
-    hit.on('pointerout', this.stopInput);
+    hit.on('pointerdown', stopPhaserEventPropagation);
+    hit.on('pointerup', stopPhaserEventPropagation);
+    hit.on('pointerover', stopPhaserEventPropagation);
+    hit.on('pointerout', stopPhaserEventPropagation);
     container.add(hit);
   }
 
@@ -626,7 +596,7 @@ export class HostMenuOverlay {
         this.toastMounted = false;
         container.setVisible(false).setAlpha(0);
       };
-      if (!this.toastMounted || this.prefersReducedMotion()) {
+      if (!this.toastMounted || isReducedMotionPreferred()) {
         finish();
         return;
       }
@@ -644,7 +614,7 @@ export class HostMenuOverlay {
     this.buildToastContent(container, notice);
     this.toastMounted = true;
     container.setVisible(true);
-    if (this.prefersReducedMotion()) {
+    if (isReducedMotionPreferred()) {
       container.setAlpha(1);
     } else {
       container.setAlpha(0);
@@ -695,7 +665,7 @@ export class HostMenuOverlay {
       0.5,
       0.5
     );
-    this.fitTextToBox(text, width - 64, 42);
+    fitTextToBox(text, width - 64, 42);
   }
 
   private buildModalContent(container: Phaser.GameObjects.Container) {
@@ -713,10 +683,10 @@ export class HostMenuOverlay {
     // This hit-blocker deliberately precedes every modal button.
     const panelHit = this.scene.add.rectangle(0, 0, panelW, panelH, 0xffffff, 0.001);
     panelHit.setInteractive();
-    panelHit.on('pointerdown', this.stopInput);
-    panelHit.on('pointerup', this.stopInput);
-    panelHit.on('pointerover', this.stopInput);
-    panelHit.on('pointerout', this.stopInput);
+    panelHit.on('pointerdown', stopPhaserEventPropagation);
+    panelHit.on('pointerup', stopPhaserEventPropagation);
+    panelHit.on('pointerover', stopPhaserEventPropagation);
+    panelHit.on('pointerout', stopPhaserEventPropagation);
     container.add(panelHit);
 
     this.addTextTo(
@@ -747,7 +717,7 @@ export class HostMenuOverlay {
       0,
       0.5
     );
-    this.fitTextToBox(subtitle, 740, 20);
+    fitTextToBox(subtitle, 740, 20);
 
     this.addButton(container, 408, -264, 160, 36, '✕ CLOSE (Esc)', {
       onClick: () => this.callbacks.onClose(),
@@ -841,7 +811,7 @@ export class HostMenuOverlay {
       0.5,
       0.5
     );
-    this.fitTextToBox(categoryText, categoryW - 14, 18);
+    fitTextToBox(categoryText, categoryW - 14, 18);
 
     const phrase = this.addTextTo(
       container,
@@ -859,7 +829,7 @@ export class HostMenuOverlay {
       0,
       0
     );
-    this.fitTextToBox(phrase, width - 32, 46);
+    fitTextToBox(phrase, width - 32, 46);
 
     const prompt = this.addTextTo(
       container,
@@ -876,7 +846,7 @@ export class HostMenuOverlay {
       0,
       0
     );
-    this.fitTextToBox(prompt, width - 32, 30);
+    fitTextToBox(prompt, width - 32, 30);
 
     // 2. Round Controls Card (y: -64..164)
     this.addSectionCard(container, left, -64, width, 228);
@@ -1114,7 +1084,7 @@ export class HostMenuOverlay {
         0,
         0.5
       );
-      this.fitTextToBox(name, active ? 136 : 204, 22);
+      fitTextToBox(name, active ? 136 : 204, 22);
 
       if (active) {
         const turnBg = this.scene.add.graphics();
@@ -1143,7 +1113,7 @@ export class HostMenuOverlay {
       const selectHit = this.scene.add.rectangle(-96, 0, 248, 36, 0xffffff, 0.001);
       selectHit.setInteractive({ useHandCursor: true });
       selectHit.on('pointerover', ((_pointer, event) => {
-        event?.stopPropagation?.();
+        stopPhaserEventPropagation(event);
         this.scene.tweens.killTweensOf(row);
         this.scene.tweens.add({
           targets: row,
@@ -1153,7 +1123,7 @@ export class HostMenuOverlay {
         });
       }) as OverOutEventHandler);
       selectHit.on('pointerout', ((_pointer, event) => {
-        event?.stopPropagation?.();
+        stopPhaserEventPropagation(event);
         this.scene.tweens.killTweensOf(row);
         this.scene.tweens.add({
           targets: row,
@@ -1163,7 +1133,7 @@ export class HostMenuOverlay {
         });
       }) as OverOutEventHandler);
       selectHit.on('pointerdown', ((_pointer, _x, _y, event) => {
-        event?.stopPropagation?.();
+        stopPhaserEventPropagation(event);
         this.scene.tweens.killTweensOf(row);
         this.scene.tweens.add({
           targets: row,
@@ -1174,7 +1144,7 @@ export class HostMenuOverlay {
         });
         this.callbacks.onSelectTeam(index);
       }) as InputEventHandler);
-      selectHit.on('pointerup', this.stopInput);
+      selectHit.on('pointerup', stopPhaserEventPropagation);
       row.add(selectHit);
 
       const score = this.addTextTo(
@@ -1192,7 +1162,7 @@ export class HostMenuOverlay {
         0.5,
         0.5
       );
-      this.fitTextToBox(score, 64, 22);
+      fitTextToBox(score, 64, 22);
 
       this.addButton(row, 136, 0, 52, 24, '-100', {
         onClick: () => this.callbacks.onAdjustTeamScore(index, -100),
@@ -1439,7 +1409,7 @@ export class HostMenuOverlay {
       0.5,
       0.5
     );
-    this.fitTextToBox(caption, 460, 16);
+    fitTextToBox(caption, 460, 16);
   }
 
   private addButton(
@@ -1496,7 +1466,7 @@ export class HostMenuOverlay {
       color: options.textColor ?? '#F8FAFC',
       align: 'center',
     }).setOrigin(0.5);
-    this.fitTextToBox(text, width - (options.swatchColor ? 48 : 14), height - 8);
+    fitTextToBox(text, width - (options.swatchColor ? 48 : 14), height - 8);
     button.add(text);
 
     if (options.disabled) {
@@ -1508,7 +1478,7 @@ export class HostMenuOverlay {
     const hit = this.scene.add.rectangle(0, 0, width, height, 0xffffff, 0.001);
     hit.setInteractive({ useHandCursor: true });
     hit.on('pointerover', ((_pointer, event) => {
-      event?.stopPropagation?.();
+      stopPhaserEventPropagation(event);
       drawFace(true);
       this.scene.tweens.killTweensOf(button);
       this.scene.tweens.add({
@@ -1519,7 +1489,7 @@ export class HostMenuOverlay {
       });
     }) as OverOutEventHandler);
     hit.on('pointerout', ((_pointer, event) => {
-      event?.stopPropagation?.();
+      stopPhaserEventPropagation(event);
       drawFace(false);
       this.scene.tweens.killTweensOf(button);
       this.scene.tweens.add({
@@ -1530,7 +1500,7 @@ export class HostMenuOverlay {
       });
     }) as OverOutEventHandler);
     hit.on('pointerdown', ((_pointer, _x, _y, event) => {
-      event?.stopPropagation?.();
+      stopPhaserEventPropagation(event);
       this.scene.tweens.killTweensOf(button);
       this.scene.tweens.add({
         targets: button,
@@ -1541,7 +1511,7 @@ export class HostMenuOverlay {
       });
       options.onClick();
     }) as InputEventHandler);
-    hit.on('pointerup', this.stopInput);
+    hit.on('pointerup', stopPhaserEventPropagation);
     button.add(hit);
     parent.add(button);
     return button;
