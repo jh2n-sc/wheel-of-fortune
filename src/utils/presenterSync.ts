@@ -14,6 +14,10 @@ const PEER_TV_PREFIX = 'cwof-wof-v1-tv-';
 const ROOM_ALPHABET = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
 
 const MAX_SEEN_NONCES = 250;
+/** PeerJS reconnects stop here so an unreachable TV escalates instead of looping forever. */
+const MAX_PEER_RETRIES = 8;
+/** Envelopes larger than this are never mirrored into localStorage (quota safety). */
+const MAX_STORAGE_ENVELOPE_BYTES = 256 * 1024;
 
 const WEBRTC_ICE_SERVERS: RTCIceServer[] = [
   { urls: 'stun:stun.l.google.com:19302' },
@@ -277,9 +281,49 @@ export function isAndroidExternalDisplayConnected(): boolean {
 }
 
 type AndroidDisplayChangeListener = (connected: boolean) => void;
+type AndroidMessageListener = (rawJson: string) => void;
 
 const androidDisplayListeners = new Set<AndroidDisplayChangeListener>();
 let priorAndroidDisplayHandler: AndroidDisplayChangeListener | undefined;
+
+/**
+ * Multiple bridges can be alive at once (a stale one torn down while a fresh one
+ * mounts). A single module-level dispatcher fans incoming native envelopes out to
+ * every live bridge instead of letting each bridge clobber the global handler.
+ */
+const androidMessageListeners = new Set<AndroidMessageListener>();
+let priorAndroidMessageHandler: AndroidMessageListener | undefined;
+
+const dispatchAndroidPresenterMessage = (rawJson: string) => {
+  androidMessageListeners.forEach((listener) => {
+    try {
+      listener(rawJson);
+    } catch {
+      // Ignore listener errors so one bad subscriber cannot break the rest.
+    }
+  });
+};
+
+const ensureAndroidMessageDispatcher = () => {
+  if (typeof window === 'undefined') return;
+  const w = window as WindowWithAndroidBridge;
+  if (w.__onAndroidPresenterMessage === dispatchAndroidPresenterMessage) return;
+  priorAndroidMessageHandler = w.__onAndroidPresenterMessage;
+  w.__onAndroidPresenterMessage = dispatchAndroidPresenterMessage;
+};
+
+const removeAndroidMessageDispatcher = () => {
+  if (typeof window === 'undefined') return;
+  const w = window as WindowWithAndroidBridge;
+  if (w.__onAndroidPresenterMessage !== dispatchAndroidPresenterMessage) return;
+  const prior = priorAndroidMessageHandler;
+  if (prior && prior !== dispatchAndroidPresenterMessage) {
+    w.__onAndroidPresenterMessage = prior;
+  } else {
+    delete w.__onAndroidPresenterMessage;
+  }
+  priorAndroidMessageHandler = undefined;
+};
 
 const dispatchAndroidDisplayChanged = (connected: boolean) => {
   const value = Boolean(connected);
@@ -304,8 +348,9 @@ const removeAndroidDisplayDispatcher = () => {
   if (typeof window === 'undefined') return;
   const w = window as WindowWithAndroidBridge;
   if (w.__onAndroidDisplayChanged !== dispatchAndroidDisplayChanged) return;
-  if (priorAndroidDisplayHandler) {
-    w.__onAndroidDisplayChanged = priorAndroidDisplayHandler;
+  const prior = priorAndroidDisplayHandler;
+  if (prior && prior !== dispatchAndroidDisplayChanged) {
+    w.__onAndroidDisplayChanged = prior;
   } else {
     delete w.__onAndroidDisplayChanged;
   }
@@ -337,8 +382,10 @@ export function createPresenterSyncBridge(
   // WebRTC PeerJS state (used when roomCode is present for Phone <-> TV sync)
   let peer: Peer | null = null;
   const openConnections = new Set<DataConnection>();
+  const pendingConnections = new Set<DataConnection>();
   let retryTimer: number | null = null;
   let retryCount = 0;
+  let unsubscribeAndroidDisplay: (() => void) | null = null;
 
   const normalizedRoom = normalizeRoomCode(options.roomCode);
   const role = options.role ?? 'host';
@@ -354,6 +401,22 @@ export function createPresenterSyncBridge(
       if (oldest !== undefined) seenNonces.delete(oldest);
     }
     return true;
+  };
+
+  /**
+   * Envelopes without `_nonce` still need duplicate protection: derive a stable
+   * key from the payload so a replayed legacy message is ignored exactly once.
+   */
+  const buildFallbackDedupKey = (payload: PresenterSyncMessage): string => {
+    const parts: string[] = [String(payload.type), payload.senderId];
+    const record = payload as unknown as Record<string, unknown>;
+    if (typeof record.commandId === 'string') parts.push(record.commandId);
+    if (typeof record.timestamp === 'number') parts.push(`t:${record.timestamp}`);
+    const snapshot = record.snapshot as { revision?: unknown } | undefined;
+    if (snapshot && typeof snapshot.revision === 'number') {
+      parts.push(`rev:${snapshot.revision}`);
+    }
+    return `fallback:${parts.join('|')}`;
   };
 
   const handleIncoming = (data: unknown) => {
@@ -378,7 +441,7 @@ export function createPresenterSyncBridge(
       if (!payload || typeof payload !== 'object') return;
       if (typeof payload.senderId !== 'string') return;
       if (payload.senderId === senderId) return;
-      if (nonce !== null && !isNewNonce(nonce)) return;
+      if (!isNewNonce(nonce ?? buildFallbackDedupKey(payload))) return;
 
       onMessage(payload);
     } catch {
@@ -412,20 +475,17 @@ export function createPresenterSyncBridge(
     window.addEventListener('storage', handleStorage);
   }
 
-  // 3) Future Capacitor Android Presentation native WebView bridge hook
-  const prevAndroidHandler =
-    typeof window !== 'undefined'
-      ? (window as WindowWithAndroidBridge).__onAndroidPresenterMessage
-      : undefined;
-  if (typeof window !== 'undefined') {
-    (window as WindowWithAndroidBridge).__onAndroidPresenterMessage = (rawJson: string) => {
-      try {
-        handleIncoming(JSON.parse(rawJson));
-      } catch {
-        // Ignore malformed payloads from native bridge
-      }
-    };
-  }
+  // 3) Android native Presentation WebView bridge hook (dispatcher keeps all bridges alive)
+  const androidMessageHandler: AndroidMessageListener = (rawJson: string) => {
+    if (destroyed) return;
+    try {
+      handleIncoming(JSON.parse(rawJson));
+    } catch {
+      // Ignore malformed payloads from native bridge
+    }
+  };
+  androidMessageListeners.add(androidMessageHandler);
+  ensureAndroidMessageDispatcher();
 
   // 4) Cross-device WebRTC P2P transport via PeerJS when roomCode is set
   const clearRetryTimer = () => {
@@ -436,7 +496,10 @@ export function createPresenterSyncBridge(
   };
 
   const attachConnection = (conn: DataConnection) => {
+    pendingConnections.add(conn);
+
     conn.on('open', () => {
+      pendingConnections.delete(conn);
       if (destroyed) {
         conn.close();
         return;
@@ -452,20 +515,23 @@ export function createPresenterSyncBridge(
     });
 
     conn.on('close', () => {
+      pendingConnections.delete(conn);
       openConnections.delete(conn);
       if (destroyed) return;
       if (role === 'tv') {
         emitStatus(openConnections.size > 0 ? 'connected' : 'waiting', normalizedRoom ?? undefined);
-      } else {
+      } else if (openConnections.size === 0) {
+        // Another live DataChannel still serves the show; only a full outage reconnects.
         emitStatus('reconnecting', normalizedRoom ?? undefined);
         scheduleHostReconnect();
       }
     });
 
     conn.on('error', () => {
+      pendingConnections.delete(conn);
       openConnections.delete(conn);
       if (destroyed) return;
-      if (role === 'host') {
+      if (role === 'host' && openConnections.size === 0) {
         emitStatus('reconnecting', normalizedRoom ?? undefined);
         scheduleHostReconnect();
       }
@@ -474,7 +540,7 @@ export function createPresenterSyncBridge(
 
   const connectHostToTv = () => {
     if (destroyed || !peer || peer.destroyed || !normalizedRoom) return;
-    if (openConnections.size > 0) return;
+    if (openConnections.size > 0 || pendingConnections.size > 0) return;
     const tvPeerId = `${PEER_TV_PREFIX}${normalizedRoom.toLowerCase()}`;
     emitStatus(retryCount > 0 ? 'reconnecting' : 'connecting', normalizedRoom);
     try {
@@ -491,8 +557,12 @@ export function createPresenterSyncBridge(
   const scheduleHostReconnect = () => {
     if (destroyed || role !== 'host' || !normalizedRoom) return;
     clearRetryTimer();
+    if (retryCount >= MAX_PEER_RETRIES) {
+      emitStatus('error', 'TV unreachable — check room code or network');
+      return;
+    }
     retryCount += 1;
-    const delay = Math.min(4000, 1500 + retryCount * 400);
+    const delay = Math.min(30_000, 1500 * Math.pow(1.6, retryCount));
     retryTimer = window.setTimeout(() => {
       retryTimer = null;
       if (destroyed) return;
@@ -507,9 +577,27 @@ export function createPresenterSyncBridge(
     }, delay);
   };
 
+  const scheduleTvReconnect = () => {
+    if (destroyed || role !== 'tv' || !normalizedRoom) return;
+    clearRetryTimer();
+    if (retryCount >= MAX_PEER_RETRIES) {
+      emitStatus('error', 'Host unreachable — check room code or network');
+      return;
+    }
+    retryCount += 1;
+    const delay = Math.min(30_000, 1500 * Math.pow(1.6, retryCount));
+    retryTimer = window.setTimeout(() => {
+      retryTimer = null;
+      if (!destroyed) startPeer();
+    }, delay);
+  };
+
   const startPeer = () => {
     if (destroyed || !normalizedRoom || typeof window === 'undefined') return;
     clearRetryTimer();
+    // Connections belong to the Peer instance being replaced; never let a stale
+    // attempt block the next one.
+    pendingConnections.clear();
     if (peer && !peer.destroyed) {
       try {
         peer.destroy();
@@ -551,16 +639,10 @@ export function createPresenterSyncBridge(
         peer.on('error', (err: { type?: string }) => {
           if (destroyed) return;
           // On quick TV reload, PeerJS Cloud may briefly report unavailable-id
-          // while the old socket times out; retry cleanly.
+          // while the old socket times out; retry cleanly, but never forever.
           if (err?.type === 'unavailable-id' || err?.type === 'network' || err?.type === 'server-error') {
             emitStatus('reconnecting', normalizedRoom);
-            retryCount += 1;
-            const delay = Math.min(5000, 1600 + retryCount * 600);
-            clearRetryTimer();
-            retryTimer = window.setTimeout(() => {
-              retryTimer = null;
-              startPeer();
-            }, delay);
+            scheduleTvReconnect();
           } else {
             emitStatus('error', err?.type ?? 'WebRTC error');
           }
@@ -599,10 +681,22 @@ export function createPresenterSyncBridge(
     }
   };
 
-  if (normalizedRoom && !isAndroidNativeBridgePresent()) {
+  if (isAndroidNativeBridgePresent()) {
+    // Native Presentation display: the HDMI/Cast display is the "connection", so
+    // report the real attachment state instead of a blanket 'connected'.
+    const emitAndroidStatus = () => {
+      emitStatus(
+        isAndroidExternalDisplayConnected() ? 'connected' : 'waiting',
+        'Android Display'
+      );
+    };
+    emitAndroidStatus();
+    unsubscribeAndroidDisplay = subscribeAndroidDisplayChanges(() => {
+      if (destroyed) return;
+      emitAndroidStatus();
+    });
+  } else if (normalizedRoom) {
     startPeer();
-  } else if (isAndroidNativeBridgePresent()) {
-    emitStatus('connected', 'Android Display');
   } else {
     emitStatus('idle');
   }
@@ -622,10 +716,13 @@ export function createPresenterSyncBridge(
       }
     }
 
-    // 2. Same-browser localStorage fallback
+    // 2. Same-browser localStorage fallback (skip oversized envelopes: quota safety)
     try {
       if (typeof localStorage !== 'undefined') {
-        localStorage.setItem(PRESENTER_STORAGE_KEY, JSON.stringify(envelope));
+        const serialized = JSON.stringify(envelope);
+        if (serialized.length <= MAX_STORAGE_ENVELOPE_BYTES) {
+          localStorage.setItem(PRESENTER_STORAGE_KEY, serialized);
+        }
       }
     } catch {
       // Ignore storage failures
@@ -669,6 +766,7 @@ export function createPresenterSyncBridge(
       }
     });
     openConnections.clear();
+    pendingConnections.clear();
 
     if (peer) {
       try {
@@ -688,13 +786,18 @@ export function createPresenterSyncBridge(
       channel = null;
     }
 
+    if (unsubscribeAndroidDisplay) {
+      unsubscribeAndroidDisplay();
+      unsubscribeAndroidDisplay = null;
+    }
+
+    androidMessageListeners.delete(androidMessageHandler);
+    if (androidMessageListeners.size === 0) {
+      removeAndroidMessageDispatcher();
+    }
+
     if (typeof window !== 'undefined') {
       window.removeEventListener('storage', handleStorage);
-      if (prevAndroidHandler) {
-        (window as WindowWithAndroidBridge).__onAndroidPresenterMessage = prevAndroidHandler;
-      } else {
-        delete (window as WindowWithAndroidBridge).__onAndroidPresenterMessage;
-      }
     }
   };
 
